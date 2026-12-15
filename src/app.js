@@ -1,0 +1,117 @@
+const path = require('path');
+const express = require('express');
+const helmet = require('helmet');
+const cors = require('cors');
+const rateLimit = require('express-rate-limit');
+const morgan = require('morgan');
+
+const env = require('./config/env');
+const { getDBState } = require('./config/db');
+const {
+  ERROR_CODES,
+  HTTP_STATUS,
+  ROLES,
+  TECHNICIANS,
+} = require('./config/constants');
+const apiRoutes = require('./routes');
+const {
+  buildErrorResponse,
+  notFoundHandler,
+  errorHandler,
+} = require('./middleware/errorHandler');
+
+const app = express();
+
+// Security headers (configured for self-hosted CSS/JS assets)
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        connectSrc: ["'self'"],
+        fontSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        upgradeInsecureRequests: null,
+      },
+    },
+  })
+);
+
+// Same-origin CORS by default; optionally allow origins from CORS_ORIGIN
+const allowedOrigins = env.CORS_ORIGIN
+  ? env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean)
+  : [];
+
+app.use(
+  cors({
+    origin: allowedOrigins.length > 0 ? allowedOrigins : false,
+  })
+);
+
+// Body parsing with strict payload size limits
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
+// HTTP request logging (suppressed in test runs)
+if (!env.IS_TEST) {
+  app.use(morgan(env.IS_PRODUCTION ? 'combined' : 'dev'));
+}
+
+// Static assets & EJS view engine
+app.use(express.static(path.join(__dirname, 'public')));
+app.set('view engine', 'ejs');
+app.set('views', path.join(__dirname, 'views'));
+
+// Rate limiting on /api routes
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: (req, res, _next, options) => {
+    res
+      .status(options.statusCode)
+      .json(
+        buildErrorResponse(
+          ERROR_CODES.RATE_LIMITED,
+          'Too many API requests, please try again later.'
+        )
+      );
+  },
+});
+
+app.use('/api', apiLimiter);
+
+// Ops health check route (excluded from the 8 domain API endpoints)
+app.get('/health', (req, res) => {
+  const db = getDBState();
+  res.status(HTTP_STATUS.OK).json({
+    status: 'ok',
+    service: 'it-helpdesk-ticketing',
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: Math.floor(process.uptime()),
+    db,
+  });
+});
+
+// Base shell entry page (EJS pages will be expanded in Module 4)
+app.get('/', (req, res) => {
+  res.render('index', {
+    pageTitle: 'IT Helpdesk Ticketing',
+    activeNav: 'tickets',
+    roles: ROLES,
+    technicians: TECHNICIANS,
+  });
+});
+
+// Mount API routes
+app.use('/api', apiRoutes);
+
+// 404 & centralised error handler
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+module.exports = app;

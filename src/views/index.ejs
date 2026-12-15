@@ -1,0 +1,28 @@
+<%- include('partials/header') %>
+
+<section class="surface-card foundation-card">
+  <div class="card-header">
+    <div>
+      <span class="eyebrow">Module 1 &mdash; Foundation Active</span>
+      <h2 class="card-title">IT Helpdesk Workspace Ready</h2>
+    </div>
+    <span class="pill pill-success">Express + EJS Shell Loaded</span>
+  </div>
+  <p class="card-description">
+    Core configuration, MongoDB connection management, security middleware, centralised error handling,
+    and the base identity switcher layout are initialized. Ticket schema, API endpoints, and interactive
+    pages will plug into this shell in subsequent modules.
+  </p>
+  <div class="foundation-meta">
+    <div class="meta-box">
+      <span class="meta-label">Ops Health Route</span>
+      <a href="/health" class="meta-value link-primary">GET /health</a>
+    </div>
+    <div class="meta-box">
+      <span class="meta-label">Active Identity Preview</span>
+      <span class="meta-value" id="identitySummary">Not set</span>
+    </div>
+  </div>
+</section>
+
+<%- include('partials/footer') %>
