@@ -1,0 +1,201 @@
+<%- include('partials/header') %>
+
+<div
+  id="ticketDetailRoot"
+  data-ticket-id="<%= ticketId %>"
+  data-technicians="<%= JSON.stringify(technicians.map((t) => t.name)) %>"
+  data-note-min="<%= transferNote.MIN %>"
+  data-note-max="<%= transferNote.MAX %>"
+>
+  <div class="detail-breadcrumb">
+    <a href="/tickets" class="back-link">&larr; Back to Ticket Queue</a>
+  </div>
+
+  <!-- Loading State -->
+  <section id="detailLoadingState" class="surface-card">
+    <div class="skeleton-list">
+      <div class="skeleton-row">
+        <span class="skeleton-block sk-sm"></span>
+        <span class="skeleton-block sk-lg"></span>
+        <span class="skeleton-block sk-md"></span>
+      </div>
+      <div class="skeleton-row">
+        <span class="skeleton-block sk-lg"></span>
+        <span class="skeleton-block sk-md"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Error State -->
+  <section id="detailErrorState" class="surface-card state-panel is-hidden" role="alert">
+    <div class="state-icon state-icon-error" aria-hidden="true">!</div>
+    <h2 class="state-title">Unable to load ticket</h2>
+    <p class="state-description" id="detailErrorMessage">
+      The requested ticket could not be found or loaded.
+    </p>
+    <div class="state-actions">
+      <a href="/tickets" class="btn btn-secondary">Back to Queue</a>
+      <button type="button" id="detailRetryBtn" class="btn btn-primary">Retry</button>
+    </div>
+  </section>
+
+  <!-- Detail Content -->
+  <div id="detailContent" class="detail-layout is-hidden">
+    <div class="detail-main-column">
+      <section class="surface-card detail-header-card">
+        <div class="detail-badges-row">
+          <span class="ticket-key-link" id="detailTicketNumber">IT-0000</span>
+          <span class="status-badge" id="detailStatusBadge">New</span>
+          <span class="transferred-badge is-hidden" id="detailTransferredBadge">Transferred</span>
+          <span class="overdue-badge is-hidden" id="detailOverdueBadge">Overdue</span>
+        </div>
+        <h2 class="detail-title" id="detailTitle">-</h2>
+        <p class="detail-meta-line" id="detailSubtitle">-</p>
+
+        <div class="detail-section">
+          <h3 class="detail-section-title">Description</h3>
+          <p class="detail-description" id="detailDescription">-</p>
+        </div>
+
+        <div id="detailResolutionBox" class="detail-resolution-box is-hidden">
+          <h3 class="detail-section-title">Resolution Note</h3>
+          <p class="detail-description" id="detailResolutionNote"></p>
+        </div>
+      </section>
+
+      <section class="surface-card">
+        <div class="card-header">
+          <div>
+            <span class="eyebrow">Conversation</span>
+            <h3 class="section-heading">Comments (<span id="detailCommentCount">0</span>)</h3>
+          </div>
+        </div>
+        <div id="detailCommentsList" class="comments-list"></div>
+      </section>
+
+      <section class="surface-card">
+        <div class="card-header">
+          <div>
+            <span class="eyebrow">Immutable Log</span>
+            <h3 class="section-heading">Audit Timeline</h3>
+          </div>
+        </div>
+        <ol id="auditTimelineList" class="audit-timeline"></ol>
+      </section>
+    </div>
+
+    <aside class="detail-side-column">
+      <section class="surface-card inspector-card">
+        <div class="inspector-header">
+          <h3 class="section-heading">Assignment</h3>
+          <button type="button" id="openTransferModalBtn" class="btn btn-primary btn-sm is-hidden">
+            Transfer
+          </button>
+        </div>
+
+        <dl class="inspector-list">
+          <div class="inspector-row">
+            <dt>Assignee</dt>
+            <dd id="detailAssignee">-</dd>
+          </div>
+          <div class="inspector-row">
+            <dt>Category</dt>
+            <dd id="detailCategory">-</dd>
+          </div>
+          <div class="inspector-row">
+            <dt>Priority (IT)</dt>
+            <dd id="detailPriority">-</dd>
+          </div>
+          <div class="inspector-row">
+            <dt>Claimed Urgency</dt>
+            <dd id="detailUrgency">-</dd>
+          </div>
+          <div class="inspector-row">
+            <dt>Requester</dt>
+            <dd id="detailRequester">-</dd>
+          </div>
+          <div class="inspector-row">
+            <dt>Reopen Count</dt>
+            <dd id="detailReopenCount">0</dd>
+          </div>
+          <div class="inspector-row">
+            <dt>Created</dt>
+            <dd id="detailCreatedAt">-</dd>
+          </div>
+        </dl>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<!-- Transfer Ticket Modal -->
+<div
+  id="transferModal"
+  class="modal-backdrop is-hidden"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="transferModalTitle"
+>
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <span class="eyebrow">Ticket Handoff</span>
+        <h3 id="transferModalTitle" class="modal-title">Transfer Ticket</h3>
+      </div>
+      <button type="button" id="closeTransferModalBtn" class="modal-close" aria-label="Close modal">
+        &times;
+      </button>
+    </div>
+
+    <p class="modal-subtitle">
+      Currently assigned to <strong id="transferCurrentAssignee">-</strong>. Select another technician and explain the handoff.
+    </p>
+
+    <div id="transferModalError" class="alert-banner alert-error is-hidden" role="alert"></div>
+
+    <form id="transferTicketForm" class="ticket-form" novalidate>
+      <div class="form-group">
+        <label class="form-label" for="transferToSelect">
+          Transfer To <span class="required-mark" aria-hidden="true">*</span>
+        </label>
+        <select id="transferToSelect" name="toTechnician" class="form-control" required>
+          <option value="">Select target technician...</option>
+        </select>
+        <p class="field-error" id="transferToError" aria-live="polite"></p>
+      </div>
+
+      <div class="form-group">
+        <div class="label-row">
+          <label class="form-label" for="transferNoteInput">
+            Transfer Note <span class="required-mark" aria-hidden="true">*</span>
+          </label>
+          <span class="char-counter" id="transferNoteCounter">
+            0 / <%= transferNote.MAX %> (min <%= transferNote.MIN %>)
+          </span>
+        </div>
+        <textarea
+          id="transferNoteInput"
+          name="note"
+          class="form-control form-textarea"
+          rows="4"
+          minlength="<%= transferNote.MIN %>"
+          maxlength="<%= transferNote.MAX %>"
+          placeholder="Explain why this ticket is being transferred (10–500 characters)..."
+          required
+        ></textarea>
+        <p class="field-error" id="transferNoteError" aria-live="polite"></p>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="cancelTransferBtn" class="btn btn-secondary">Cancel</button>
+        <button type="submit" id="submitTransferBtn" class="btn btn-primary">
+          <span class="btn-spinner is-hidden" id="transferSpinner" aria-hidden="true"></span>
+          <span id="transferSubmitLabel">Confirm Transfer</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/js/ticketDetail.js" defer></script>
+<%- include('partials/footer') %>

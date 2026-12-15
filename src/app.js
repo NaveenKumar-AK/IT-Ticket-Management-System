@@ -10,9 +10,12 @@ const { getDBState } = require('./config/db');
 const {
   CATEGORIES,
   URGENCY_LEVELS,
+  PRIORITY_LEVELS,
+  STATUSES,
   STATUS_LIST,
   SORT_OPTIONS,
   UNASSIGNED_FILTER,
+  TRANSFER_NOTE,
   FIELD_LIMITS,
   ERROR_CODES,
   HTTP_STATUS,
@@ -129,6 +132,19 @@ app.get('/raise', (req, res) => {
     categories: CATEGORIES,
     urgencyLevels: URGENCY_LEVELS,
     fieldLimits: FIELD_LIMITS,
+  });
+});
+
+app.get('/tickets/:id', (req, res) => {
+  res.render('ticketDetail', {
+    pageTitle: 'Ticket Detail',
+    activeNav: 'tickets',
+    ticketId: req.params.id,
+    roles: ROLES,
+    technicians: TECHNICIANS,
+    statuses: STATUSES,
+    priorityLevels: PRIORITY_LEVELS,
+    transferNote: TRANSFER_NOTE,
   });
 });
 

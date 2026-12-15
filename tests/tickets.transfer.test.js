@@ -269,4 +269,54 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
 
     expect(res.status).toBe(HTTP_STATUS.NOT_FOUND);
   });
+
+  it('renders GET /tickets/:id detail view with transfer modal and audit timeline', async () => {
+    const ticket = await createTicketWithAssignee(TECH_1.name);
+
+    const res = await request(app).get(`/tickets/${ticket._id}`);
+    expect(res.status).toBe(HTTP_STATUS.OK);
+    expect(res.headers['content-type']).toMatch(/text\/html/);
+    expect(res.text).toContain('transferModal');
+    expect(res.text).toContain('transferToSelect');
+    expect(res.text).toContain('transferNoteInput');
+    expect(res.text).toContain('auditTimelineList');
+    expect(res.text).toContain('/js/ticketDetail.js');
+  });
+
+  it('keeps audit timeline entries strictly append-only and chronologically ordered across multiple transfers', async () => {
+    const ticket = await createTicketWithAssignee(TECH_2.name);
+
+    const firstTransfer = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_2))
+      .send({
+        toTechnician: TECH_3.name,
+        note: 'First handoff to hardware specialist Marcus.',
+      });
+    expect(firstTransfer.status).toBe(HTTP_STATUS.OK);
+
+    const secondTransfer = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(MANAGER))
+      .send({
+        toTechnician: TECH_1.name,
+        note: 'Second handoff escalated to IT manager Alex.',
+      });
+    expect(secondTransfer.status).toBe(HTTP_STATUS.OK);
+
+    const history = secondTransfer.body.ticket.history;
+    expect(history).toHaveLength(3);
+    expect(history.map((h) => h.type)).toEqual([
+      HISTORY_TYPES.CREATED,
+      HISTORY_TYPES.TRANSFERRED,
+      HISTORY_TYPES.TRANSFERRED,
+    ]);
+    expect(history[1].from).toBe(TECH_2.name);
+    expect(history[1].to).toBe(TECH_3.name);
+    expect(history[2].from).toBe(TECH_3.name);
+    expect(history[2].to).toBe(TECH_1.name);
+    expect(new Date(history[1].at).getTime()).toBeLessThanOrEqual(
+      new Date(history[2].at).getTime()
+    );
+  });
 });
