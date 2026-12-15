@@ -1,0 +1,192 @@
+<%- include('partials/header') %>
+
+<div class="raise-layout">
+  <section class="surface-card raise-main-card">
+    <div id="raiseFormContainer">
+      <div class="card-header">
+        <div>
+          <span class="eyebrow">New Support Request</span>
+          <h2 class="card-title">Raise an IT Ticket</h2>
+        </div>
+        <span class="pill pill-neutral">Assigned sequentially (IT-XXXX)</span>
+      </div>
+      <p class="card-description">
+        Log hardware, software, network, or access issues in one place so nothing gets lost across chats or walk-ups.
+      </p>
+
+      <div id="formServerBanner" class="alert-banner alert-error is-hidden" role="alert"></div>
+
+      <form
+        id="raiseTicketForm"
+        class="ticket-form"
+        novalidate
+        data-title-max="<%= fieldLimits.TITLE_MAX %>"
+        data-desc-max="<%= fieldLimits.DESCRIPTION_MAX %>"
+        data-name-max="<%= fieldLimits.USER_NAME_MAX %>"
+      >
+        <div class="form-row-two">
+          <div class="form-group">
+            <label class="form-label" for="requesterName">
+              Requester Name <span class="label-hint">(optional, defaults to Anonymous)</span>
+            </label>
+            <input
+              id="requesterName"
+              name="requesterName"
+              type="text"
+              class="form-control"
+              maxlength="<%= fieldLimits.USER_NAME_MAX %>"
+              placeholder="e.g. Jordan Lee"
+              autocomplete="name"
+              aria-describedby="requesterNameError"
+            />
+            <p class="field-error" id="requesterNameError" aria-live="polite"></p>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="category">
+              Category <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <select
+              id="category"
+              name="category"
+              class="form-control"
+              required
+              aria-describedby="categoryError"
+            >
+              <option value="">Select a category...</option>
+              <% categories.forEach(function(cat) { %>
+                <option value="<%= cat %>"><%= cat %></option>
+              <% }); %>
+            </select>
+            <p class="field-error" id="categoryError" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label class="form-label" for="title">
+              Issue Title <span class="required-mark" aria-hidden="true">*</span>
+            </label>
+            <span class="char-counter" id="titleCounter">0 / <%= fieldLimits.TITLE_MAX %></span>
+          </div>
+          <input
+            id="title"
+            name="title"
+            type="text"
+            class="form-control"
+            maxlength="<%= fieldLimits.TITLE_MAX %>"
+            placeholder="Brief summary (e.g. VPN disconnects every 15 minutes on macOS)"
+            required
+            aria-describedby="titleError"
+          />
+          <p class="field-error" id="titleError" aria-live="polite"></p>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label class="form-label" for="description">
+              Description <span class="label-hint">(optional)</span>
+            </label>
+            <span class="char-counter" id="descriptionCounter">0 / <%= fieldLimits.DESCRIPTION_MAX %></span>
+          </div>
+          <textarea
+            id="description"
+            name="description"
+            class="form-control form-textarea"
+            rows="5"
+            maxlength="<%= fieldLimits.DESCRIPTION_MAX %>"
+            placeholder="Include device details, error messages, location/floor, and steps you already tried..."
+            aria-describedby="descriptionError"
+          ></textarea>
+          <p class="field-error" id="descriptionError" aria-live="polite"></p>
+        </div>
+
+        <fieldset class="form-group urgency-fieldset">
+          <legend class="form-label">
+            Claimed Urgency <span class="label-hint">(how urgent this feels to your work)</span>
+          </legend>
+          <div class="urgency-grid" role="radiogroup" aria-describedby="claimedUrgencyError">
+            <% urgencyLevels.forEach(function(level) { %>
+              <label class="urgency-option">
+                <input
+                  type="radio"
+                  name="claimedUrgency"
+                  value="<%= level %>"
+                  class="urgency-radio"
+                  <%= level === 'Medium' ? 'checked' : '' %>
+                />
+                <span class="urgency-card urgency-<%= level.toLowerCase() %>">
+                  <span class="urgency-dot" aria-hidden="true"></span>
+                  <span class="urgency-name"><%= level %></span>
+                </span>
+              </label>
+            <% }); %>
+          </div>
+          <p class="field-error" id="claimedUrgencyError" aria-live="polite"></p>
+        </fieldset>
+
+        <div class="form-actions">
+          <a href="/" class="btn btn-secondary">Back to Queue</a>
+          <button type="submit" id="submitTicketBtn" class="btn btn-primary">
+            <span class="btn-spinner is-hidden" id="submitSpinner" aria-hidden="true"></span>
+            <span id="submitBtnLabel">Submit Ticket</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div id="raiseSuccessCard" class="success-panel is-hidden" role="status" aria-live="polite">
+      <div class="success-icon" aria-hidden="true">&#10003;</div>
+      <span class="eyebrow">Ticket Logged Successfully</span>
+      <h2 class="success-title">
+        Ticket <span class="ticket-number-badge" id="createdTicketNumber">IT-0001</span> Created
+      </h2>
+      <p class="success-subtitle">
+        Your request is now in the IT queue with status <strong>New</strong> and will be triaged by the team.
+      </p>
+
+      <div class="success-summary">
+        <div class="meta-box">
+          <span class="meta-label">Title</span>
+          <span class="meta-value" id="createdTicketTitle">-</span>
+        </div>
+        <div class="meta-box">
+          <span class="meta-label">Category</span>
+          <span class="meta-value" id="createdTicketCategory">-</span>
+        </div>
+        <div class="meta-box">
+          <span class="meta-label">Claimed Urgency</span>
+          <span class="meta-value" id="createdTicketUrgency">-</span>
+        </div>
+        <div class="meta-box">
+          <span class="meta-label">Requester</span>
+          <span class="meta-value" id="createdTicketRequester">-</span>
+        </div>
+      </div>
+
+      <div class="success-actions">
+        <button type="button" id="raiseAnotherBtn" class="btn btn-secondary">Raise another</button>
+        <a href="/" id="viewTicketLink" class="btn btn-primary">View ticket</a>
+      </div>
+    </div>
+  </section>
+
+  <aside class="surface-card raise-guide-card" aria-label="Ticket submission tips">
+    <span class="eyebrow">Support Intake Guide</span>
+    <h3 class="guide-title">How triage works</h3>
+    <ul class="guide-list">
+      <li>
+        <strong>Separate Urgency &amp; Priority:</strong> You select how urgent the issue is to you; our IT technicians set operational priority after triage.
+      </li>
+      <li>
+        <strong>Single Queue for All 3 Techs:</strong> New tickets start unassigned so any available technician or the IT Manager can pick them up.
+      </li>
+      <li>
+        <strong>Faster Fixes:</strong> Mention exact error text, floor/desk number for printers, and whether others are affected.
+      </li>
+    </ul>
+  </aside>
+</div>
+
+<script src="/js/raise.js" defer></script>
+<%- include('partials/footer') %>

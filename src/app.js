@@ -8,6 +8,9 @@ const morgan = require('morgan');
 const env = require('./config/env');
 const { getDBState } = require('./config/db');
 const {
+  CATEGORIES,
+  URGENCY_LEVELS,
+  FIELD_LIMITS,
   ERROR_CODES,
   HTTP_STATUS,
   ROLES,
@@ -104,6 +107,18 @@ app.get('/', (req, res) => {
     activeNav: 'tickets',
     roles: ROLES,
     technicians: TECHNICIANS,
+  });
+});
+
+app.get('/raise', (req, res) => {
+  res.render('raise', {
+    pageTitle: 'Raise Ticket',
+    activeNav: 'raise',
+    roles: ROLES,
+    technicians: TECHNICIANS,
+    categories: CATEGORIES,
+    urgencyLevels: URGENCY_LEVELS,
+    fieldLimits: FIELD_LIMITS,
   });
 });
 

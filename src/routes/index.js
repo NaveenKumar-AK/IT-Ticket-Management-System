@@ -1,6 +1,8 @@
 const express = require('express');
+const ticketRoutes = require('./ticket.routes');
 
 const router = express.Router();
 
-// Module 3 will mount /tickets and /dashboard routes here.
+router.use('/tickets', ticketRoutes);
+
 module.exports = router;
