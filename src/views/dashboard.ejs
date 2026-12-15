@@ -1,0 +1,192 @@
+<%- include('partials/header') %>
+
+<div id="dashboardRoot" data-default-threshold="<%= ageingThresholdDays %>">
+  <!-- Loading State -->
+  <section id="dashboardLoadingState" class="skeleton-dashboard">
+    <div class="kpi-grid">
+      <% for (let i = 0; i < 4; i += 1) { %>
+        <div class="surface-card kpi-card">
+          <span class="skeleton-block sk-sm"></span>
+          <span class="skeleton-block sk-md"></span>
+        </div>
+      <% } %>
+    </div>
+    <div class="surface-card">
+      <div class="skeleton-list">
+        <div class="skeleton-row">
+          <span class="skeleton-block sk-lg"></span>
+          <span class="skeleton-block sk-md"></span>
+        </div>
+        <div class="skeleton-row">
+          <span class="skeleton-block sk-lg"></span>
+          <span class="skeleton-block sk-md"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Polite 403 State for Non-Managers -->
+  <section id="dashboardForbiddenState" class="surface-card state-panel is-hidden" role="alert">
+    <div class="state-icon state-icon-warning" aria-hidden="true">403</div>
+    <h2 class="state-title">Manager Access Required</h2>
+    <p class="state-description" id="dashboardForbiddenMessage">
+      The Manager Dashboard is restricted to the IT Lead &amp; Manager. Switch to a manager identity in the top bar or return to the Ticket Queue.
+    </p>
+    <div class="state-actions">
+      <a href="/tickets" class="btn btn-primary">Back to Ticket Queue</a>
+    </div>
+  </section>
+
+  <!-- Error State -->
+  <section id="dashboardErrorState" class="surface-card state-panel is-hidden" role="alert">
+    <div class="state-icon state-icon-error" aria-hidden="true">!</div>
+    <h2 class="state-title">Unable to load dashboard</h2>
+    <p class="state-description" id="dashboardErrorMessage">
+      Something went wrong while computing dashboard metrics.
+    </p>
+    <button type="button" id="dashboardRetryBtn" class="btn btn-primary">Retry</button>
+  </section>
+
+  <!-- Dashboard Content -->
+  <div id="dashboardContent" class="is-hidden">
+    <section class="queue-header-bar">
+      <div>
+        <span class="eyebrow">IT Operations Analytics · <%= timezone %></span>
+        <h2 class="queue-title">Manager Dashboard</h2>
+        <p class="queue-subtitle" id="dashboardSubtitle">
+          Live MongoDB aggregation across the IT helpdesk queue.
+        </p>
+      </div>
+
+      <form id="thresholdForm" class="threshold-form" novalidate>
+        <label class="field-caption" for="thresholdDaysInput">Overdue Threshold (N days)</label>
+        <div class="threshold-input-group">
+          <input
+            id="thresholdDaysInput"
+            name="thresholdDays"
+            type="number"
+            min="1"
+            max="60"
+            step="1"
+            value="<%= ageingThresholdDays %>"
+            class="input-compact threshold-input"
+          />
+          <button type="submit" id="applyThresholdBtn" class="btn btn-primary btn-sm">Apply</button>
+        </div>
+        <p class="field-error" id="thresholdError" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <div id="workloadWarningBanner" class="alert-banner alert-warning is-hidden" role="status"></div>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid" aria-label="Key Performance Indicators">
+      <article class="surface-card kpi-card">
+        <span class="kpi-label">Unassigned (Legacy)</span>
+        <strong class="kpi-value" id="kpiUnassigned">0</strong>
+        <span class="kpi-sub">Open tickets without assignee</span>
+      </article>
+
+      <article class="surface-card kpi-card">
+        <span class="kpi-label" id="kpiOverdueLabel">Overdue (&gt; <%= ageingThresholdDays %>d)</span>
+        <strong class="kpi-value kpi-value-warn" id="kpiOverdue">0</strong>
+        <span class="kpi-sub">Open past ageing threshold</span>
+      </article>
+
+      <article class="surface-card kpi-card">
+        <span class="kpi-label">Closed This Month</span>
+        <strong class="kpi-value kpi-value-success" id="kpiClosedMonth">0</strong>
+        <span class="kpi-sub" id="kpiClosedCompare">vs. 0 last month</span>
+      </article>
+
+      <article class="surface-card kpi-card">
+        <span class="kpi-label">Avg Resolution</span>
+        <strong class="kpi-value" id="kpiAvgResolution">0d</strong>
+        <span class="kpi-sub">Across resolved tickets</span>
+      </article>
+    </section>
+
+    <!-- Charts Grid -->
+    <section class="dashboard-charts-grid">
+      <article class="surface-card">
+        <div class="card-header">
+          <div>
+            <span class="eyebrow">Queue Distribution</span>
+            <h3 class="section-heading">Tickets by Status</h3>
+          </div>
+        </div>
+        <div id="statusChartList" class="bar-chart-list"></div>
+      </article>
+
+      <article class="surface-card">
+        <div class="card-header">
+          <div>
+            <span class="eyebrow">Team Capacity &amp; Handoffs</span>
+            <h3 class="section-heading">Technician Workload &amp; Transfers</h3>
+          </div>
+        </div>
+        <div id="techWorkloadList" class="tech-workload-list"></div>
+      </article>
+    </section>
+
+    <!-- Ageing Tickets Table -->
+    <section class="surface-card queue-table-card dashboard-section">
+      <div class="dashboard-table-header">
+        <div>
+          <span class="eyebrow">SLA Watchlist</span>
+          <h3 class="section-heading" id="ageingTableHeading">Ageing Tickets</h3>
+        </div>
+      </div>
+
+      <div id="ageingEmptyState" class="state-panel is-hidden">
+        <h4 class="state-title">Nothing overdue &#127881;</h4>
+        <p class="state-description" id="ageingEmptyDesc">
+          No open tickets exceed the configured ageing threshold.
+        </p>
+      </div>
+
+      <div id="ageingTableWrapper" class="table-responsive is-hidden">
+        <table class="tickets-table">
+          <thead>
+            <tr>
+              <th scope="col">Ticket</th>
+              <th scope="col">Title &amp; Requester</th>
+              <th scope="col">Category</th>
+              <th scope="col">Status</th>
+              <th scope="col">Assignee</th>
+              <th scope="col">Age</th>
+            </tr>
+          </thead>
+          <tbody id="ageingTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Legacy Unassigned Section (only shown when unassignedCount > 0) -->
+    <section id="oldestUnassignedSection" class="surface-card queue-table-card dashboard-section is-hidden">
+      <div class="dashboard-table-header">
+        <div>
+          <span class="eyebrow">Legacy Queue</span>
+          <h3 class="section-heading">5 Oldest Unassigned Open Tickets</h3>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="tickets-table">
+          <thead>
+            <tr>
+              <th scope="col">Ticket</th>
+              <th scope="col">Title &amp; Requester</th>
+              <th scope="col">Category</th>
+              <th scope="col">Status</th>
+              <th scope="col">Age</th>
+            </tr>
+          </thead>
+          <tbody id="oldestUnassignedBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script src="/js/dashboard.js" defer></script>
+<%- include('partials/footer') %>

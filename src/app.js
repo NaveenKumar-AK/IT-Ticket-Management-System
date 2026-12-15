@@ -135,6 +135,17 @@ app.get('/raise', (req, res) => {
   });
 });
 
+app.get('/dashboard', (req, res) => {
+  res.render('dashboard', {
+    pageTitle: 'Manager Dashboard',
+    activeNav: 'dashboard',
+    roles: ROLES,
+    technicians: TECHNICIANS,
+    ageingThresholdDays: env.AGEING_THRESHOLD_DAYS,
+    timezone: env.TIMEZONE,
+  });
+});
+
 app.get('/tickets/:id', (req, res) => {
   res.render('ticketDetail', {
     pageTitle: 'Ticket Detail',

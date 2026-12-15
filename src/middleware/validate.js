@@ -15,6 +15,7 @@ const {
   HTTP_STATUS,
   ERROR_CODES,
 } = require('../config/constants');
+const env = require('../config/env');
 const { sanitizeInput } = require('../utils/sanitize');
 const AppError = require('../utils/AppError');
 
@@ -166,6 +167,17 @@ const listTicketsQuerySchema = z.object({
   ),
 });
 
+const dashboardQuerySchema = z.object({
+  thresholdDays: z.preprocess(
+    (val) => (val === '' || val === undefined ? env.AGEING_THRESHOLD_DAYS : val),
+    z.coerce
+      .number({ error: 'thresholdDays must be a whole number between 1 and 60' })
+      .int('thresholdDays must be a whole number')
+      .min(1, 'thresholdDays must be at least 1')
+      .max(60, 'thresholdDays cannot exceed 60')
+  ),
+});
+
 /**
  * Sanitises req[target] against NoSQL operator injection and HTML/script injection,
  * validates against a Zod schema (stripping unknown fields), and forwards
@@ -209,4 +221,5 @@ module.exports = {
   setPrioritySchema,
   addCommentSchema,
   listTicketsQuerySchema,
+  dashboardQuerySchema,
 };

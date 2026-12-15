@@ -61,3 +61,10 @@ node seed/migrate-unassigned.js
 ## Operational Endpoints
 
 - `GET /health` — Operations health check (excluded from the domain API endpoints) returning service status, uptime, and current MongoDB connection state (`readyState` and `status`).
+
+## Dashboard Aggregation & Index Explain Notes
+
+- `GET /api/dashboard?thresholdDays=N` (manager-only) executes a single MongoDB `$facet` aggregation over the `tickets` collection (`countsByStatus`, `countsByTechnician`, `transfersIn`/`transfersOut`, `unassignedCount` + `oldestUnassigned`, `ageingTickets`, `closedThisMonth`/`closedLastMonth` using `Asia/Kolkata` calendar month boundaries, and `averageResolution`).
+- **Index & `explain('executionStats')` behavior**:
+  - When `$facet` runs as the root stage of an aggregation, MongoDB executes a single `COLLSCAN` pass across `tickets` to feed all 10 facet sub-pipelines in one round trip (verified via `Ticket.aggregate(pipeline).explain('executionStats')` returning `ok: 1`).
+  - Supporting indexes (`status_1`, `assignee_1`, `status_1_assignee_1`, `createdAt_-1`, `resolvedAt_1`, `sequence_1`, and `title_text_requesterName_text`) directly accelerate `GET /api/tickets`, `GET /api/tickets/:id`, atomic `findOneAndUpdate` preconditions, and standalone `resolvedAt` / `status + assignee` queries.
