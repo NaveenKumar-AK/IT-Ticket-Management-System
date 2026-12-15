@@ -69,8 +69,8 @@ const ROLES = Object.freeze({
 const ROLE_LIST = Object.freeze(Object.values(ROLES));
 
 /**
- * Three seeded IT technicians. Exactly one is flagged isManager: true
- * (manager = technician permissions + dashboard access + can transfer any ticket).
+ * Four seeded IT staff (3 non-manager technicians + 1 IT manager flagged isManager: true).
+ * Manager = technician permissions + dashboard access + full queue visibility + can transfer any ticket.
  */
 const TECHNICIANS = Object.freeze([
   Object.freeze({
@@ -92,6 +92,13 @@ const TECHNICIANS = Object.freeze([
     email: 'marcus.chen@company.com',
     roleTitle: 'Support Specialist',
     specialty: 'Hardware, Network & Printers',
+    isManager: false,
+  }),
+  Object.freeze({
+    name: 'Dev Patel',
+    email: 'dev.patel@company.com',
+    roleTitle: 'Cloud & Network Engineer',
+    specialty: 'Access/Permissions, VPN & Hardware',
     isManager: false,
   }),
 ]);

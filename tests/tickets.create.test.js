@@ -96,7 +96,7 @@ describe('Module 4 / CR-01 — Raise Ticket & Round-Robin Auto-Assignment', () =
     });
   });
 
-  it('assigns 7 sequential creations in strict round-robin T1, T2, T3, T1, T2, T3, T1', async () => {
+  it('assigns 7 sequential creations in strict round-robin order across all seeded technicians', async () => {
     const { agent, csrfToken } = await createEmployeeAgent(app);
     const assignees = [];
     const sequences = [];
@@ -115,9 +115,9 @@ describe('Module 4 / CR-01 — Raise Ticket & Round-Robin Auto-Assignment', () =
       sequences.push(res.body.ticket.sequence);
     }
 
-    const [t1, t2, t3] = TECHNICIAN_NAMES;
+    const [t1, t2, t3, t4] = TECHNICIAN_NAMES;
     expect(sequences).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(assignees).toEqual([t1, t2, t3, t1, t2, t3, t1]);
+    expect(assignees).toEqual([t1, t2, t3, t4, t1, t2, t3]);
   });
 
   it('handles 20 concurrent creations with unique sequences and even spread (difference <= 1)', async () => {

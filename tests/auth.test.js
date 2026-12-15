@@ -335,7 +335,7 @@ describe('Authentication, Sessions, CSRF & Authorization Security', () => {
       expect(badTokenPage.text).toContain('invalid or has expired');
 
       const results = await provisionSeededTechnicians();
-      expect(results).toHaveLength(3);
+      expect(results).toHaveLength(TECHNICIANS.length);
       expect(results.every((r) => r.status === 'invited')).toBe(true);
 
       // Re-provisioning pending accounts safely rotates invite tokens

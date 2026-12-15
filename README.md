@@ -1,6 +1,6 @@
 # IT Helpdesk Ticketing
 
-Internal IT Helpdesk Ticketing system for a 60-person company with 3 IT technicians (`Alex Rivera [Manager]`, `Priya Nair`, `Marcus Chen`), replacing scattered WhatsApp/email/walk-up requests with a single centralised, auditable web portal.
+Internal IT Helpdesk Ticketing system for a 60-person company with 4 IT staff (`Alex Rivera [Manager]`, `Priya Nair`, `Marcus Chen`, `Dev Patel`), replacing scattered WhatsApp/email/walk-up requests with a single centralised, auditable web portal.
 
 ---
 
@@ -168,7 +168,7 @@ All `/api/tickets*` and `/api/dashboard` endpoints require an authenticated serv
 ## Authentication, Security & Architecture Notes
 
 - **Approved Authentication Architecture**: Local email + Argon2id password authentication backed by server-side `express-session` + `connect-mongo` (`sessions` collection) and `User` (`users` collection). Public registration is locked strictly to `employee` accounts (`role` / `isManager` fields in registration payloads return `403`).
-- **Privileged Account Onboarding**: `Alex Rivera` (`Manager`), `Priya Nair` (`Technician`), and `Marcus Chen` (`Technician`) are provisioned exclusively via one-time SHA-256-hashed invitation tokens (`node seed/provision-technicians.js` or Manager-only `POST /api/auth/invite`) activated through `/activate?token=...` — zero hardcoded or invented passwords exist in the codebase.
+- **Privileged Account Onboarding**: `Alex Rivera` (`Manager`), `Priya Nair` (`Technician`), `Marcus Chen` (`Technician`), and `Dev Patel` (`Technician`) are provisioned exclusively via one-time SHA-256-hashed invitation tokens (`node seed/provision-technicians.js` or Manager-only `POST /api/auth/invite`) activated through `/activate?token=...` — zero hardcoded or invented passwords exist in the codebase.
 - **Defenses Active**: HTTP-only `SameSite=Lax` session cookies (`Secure` in production), `req.session.regenerate` on login/registration/activation (session fixation defense), synchronizer `X-CSRF-Token` validation (`crypto.timingSafeEqual`), `Cache-Control: no-store` on authenticated views, auth rate limiting (`AUTH_RATE_LIMIT_MAX=20` per 15m), Helmet CSP, same-origin CORS default, `100kb` payload cap, recursive NoSQL `$`-key & HTML/script sanitisation, `textContent`-only client DOM rendering, structured JSON request-ID logs, and masked `500` errors in production.
 
 ---

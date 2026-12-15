@@ -8,8 +8,8 @@ describe('CR-01 — roundRobin.pickTechnician', () => {
       names.push(pickTechnician(seq, TECHNICIANS).name);
     }
 
-    const [t1, t2, t3] = TECHNICIANS.map((t) => t.name);
-    expect(names).toEqual([t1, t2, t3, t1, t2, t3, t1, t2, t3, t1]);
+    const [t1, t2, t3, t4] = TECHNICIANS.map((t) => t.name);
+    expect(names).toEqual([t1, t2, t3, t4, t1, t2, t3, t4, t1, t2]);
   });
 
   it('throws on an empty technician list or invalid sequence', () => {
