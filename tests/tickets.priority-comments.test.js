@@ -157,8 +157,18 @@ describe('Module 8 — Priority & Comments', () => {
   });
 
   describe('POST /api/tickets/:id/comments', () => {
-    it('allows any authenticated employee or technician to append comments and logs commented history', async () => {
+    it('allows ticket owner employee or assigned/manager technician to append comments and blocks unrelated employees with 403', async () => {
       const ticket = await seedTicket({ assignee: TECH_2.name });
+
+      const otherEmp = await createEmployeeAgent(app, {
+        name: 'Other Staff',
+        email: 'other.staff@company.com',
+      });
+      const blockedComment = await otherEmp.agent
+        .post(`/api/tickets/${ticket._id}/comments`)
+        .set('X-CSRF-Token', otherEmp.csrfToken)
+        .send({ text: 'Trying to comment on another user ticket.' });
+      expect(blockedComment.status).toBe(HTTP_STATUS.FORBIDDEN);
 
       const empCommentRes = await empSession.agent
         .post(`/api/tickets/${ticket._id}/comments`)

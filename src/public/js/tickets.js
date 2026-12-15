@@ -11,6 +11,8 @@
   const techScopeTabs = document.getElementById('techScopeTabs');
   const scopeMyTicketsBtn = document.getElementById('scopeMyTicketsBtn');
   const scopeAllTicketsBtn = document.getElementById('scopeAllTicketsBtn');
+  const assigneeFilterField = document.getElementById('assigneeFilterField');
+  const queueTitleEl = document.getElementById('ticketsQueueTitle');
 
   const loadingState = document.getElementById('ticketsLoadingState');
   const errorState = document.getElementById('ticketsErrorState');
@@ -56,24 +58,35 @@
     return Boolean(identity && identity.role === 'technician' && identity.name);
   }
 
+  function isManagerIdentity(identity = getActiveIdentity()) {
+    return Boolean(isTechnicianIdentity(identity) && identity.isManager);
+  }
+
   function hydrateFromUrl() {
     const params = new URLSearchParams(window.location.search);
     const identity = getActiveIdentity();
     const isTech = isTechnicianIdentity(identity);
+    const isMgr = isManagerIdentity(identity);
 
     state.status = params.get('status') || '';
     state.q = params.get('q') || '';
     state.sort = params.get('sort') || 'default';
-    state.explicitAll = params.get('scope') === 'all';
+    state.explicitAll = isMgr && params.get('scope') === 'all';
 
-    if (params.has('assignee')) {
-      state.assignee = params.get('assignee') || '';
-      if (!state.assignee) {
-        state.explicitAll = true;
+    if (isMgr) {
+      if (params.has('assignee')) {
+        state.assignee = params.get('assignee') || '';
+        if (!state.assignee) {
+          state.explicitAll = true;
+        }
+      } else if (!state.explicitAll) {
+        // Default manager queue view starts on "My tickets" with toggle to "All tickets"
+        state.assignee = identity.name;
+      } else {
+        state.assignee = '';
       }
-    } else if (isTech && !state.explicitAll) {
-      // Default technician view is "My tickets"
-      state.assignee = identity.name;
+    } else if (isTech) {
+      state.assignee = '';
     } else {
       state.assignee = '';
     }
@@ -95,10 +108,25 @@
   function syncScopeTabs() {
     const identity = getActiveIdentity();
     const isTech = isTechnicianIdentity(identity);
-    if (techScopeTabs) {
-      techScopeTabs.classList.toggle('is-hidden', !isTech);
+    const isMgr = isManagerIdentity(identity);
+
+    if (queueTitleEl) {
+      queueTitleEl.textContent = isMgr
+        ? state.assignee === identity.name
+          ? 'My Assigned Tickets'
+          : 'All Support Tickets'
+        : isTech
+          ? 'My Assigned Tickets'
+          : 'My Support Tickets';
     }
-    if (isTech && scopeMyTicketsBtn && scopeAllTicketsBtn) {
+
+    if (assigneeFilterField) {
+      assigneeFilterField.classList.toggle('is-hidden', !isMgr);
+    }
+    if (techScopeTabs) {
+      techScopeTabs.classList.toggle('is-hidden', !isMgr);
+    }
+    if (isMgr && scopeMyTicketsBtn && scopeAllTicketsBtn) {
       const isMyTickets = state.assignee === identity.name;
       const isAllTickets = !state.assignee;
       scopeMyTicketsBtn.classList.toggle('is-active', isMyTickets);
@@ -109,8 +137,8 @@
   function syncUrlFromState() {
     const params = new URLSearchParams();
     if (state.status) params.set('status', state.status);
-    if (state.assignee) params.set('assignee', state.assignee);
-    if (!state.assignee && state.explicitAll && isTechnicianIdentity()) {
+    if (state.assignee && isManagerIdentity()) params.set('assignee', state.assignee);
+    if (!state.assignee && state.explicitAll && isManagerIdentity()) {
       params.set('scope', 'all');
     }
     if (state.q) params.set('q', state.q);
@@ -124,10 +152,8 @@
 
   function hasActiveFilters() {
     const identity = getActiveIdentity();
-    const isTech = isTechnicianIdentity(identity);
-    const hasCustomAssignee = isTech
-      ? Boolean(state.assignee && state.assignee !== identity.name)
-      : Boolean(state.assignee);
+    const isMgr = isManagerIdentity(identity);
+    const hasCustomAssignee = isMgr && Boolean(state.assignee && state.assignee !== identity.name);
     return Boolean(state.status || hasCustomAssignee || state.q || (state.sort && state.sort !== 'default'));
   }
 
@@ -284,12 +310,23 @@
     }
     if (summaryText) {
       const identity = getActiveIdentity();
-      const scopeLabel =
-        isTechnicianIdentity(identity) && state.assignee === identity.name
-          ? `My tickets (${identity.name})`
-          : state.assignee === 'unassigned'
-            ? 'Legacy unassigned queue'
-            : 'All tickets';
+      const isMgr = isManagerIdentity(identity);
+      const isTech = isTechnicianIdentity(identity);
+      let scopeLabel;
+      if (isMgr) {
+        scopeLabel =
+          state.assignee === identity.name
+            ? `My tickets (${identity.name})`
+            : state.assignee === 'unassigned'
+              ? 'Legacy unassigned queue'
+              : state.assignee
+                ? `Filtered: ${state.assignee}`
+                : 'All tickets';
+      } else if (isTech) {
+        scopeLabel = `My assigned tickets (${identity.name})`;
+      } else {
+        scopeLabel = `My raised tickets (${identity.name})`;
+      }
       summaryText.textContent = `${scopeLabel} · ${data.total} ticket${data.total === 1 ? '' : 's'} · Open oldest-first, then resolved by most recent.`;
     }
   }
@@ -297,21 +334,36 @@
   function renderEmptyState() {
     const filtered = hasActiveFilters();
     const identity = getActiveIdentity();
-    const isMyTicketsEmpty = !filtered && isTechnicianIdentity(identity) && state.assignee === identity.name;
+    const isMgr = isManagerIdentity(identity);
+    const isTech = isTechnicianIdentity(identity);
+    const isMyTicketsEmpty = !filtered && isMgr && state.assignee === identity.name;
 
     if (emptyTitleEl) {
-      emptyTitleEl.textContent = filtered
-        ? 'No matching tickets found'
-        : isMyTicketsEmpty
-          ? 'Your assigned queue is clear'
-          : 'No tickets logged yet';
+      if (filtered) {
+        emptyTitleEl.textContent = 'No matching tickets found';
+      } else if (!isMgr && !isTech) {
+        emptyTitleEl.textContent = 'You have not raised any tickets yet';
+      } else if (isTech || isMyTicketsEmpty) {
+        emptyTitleEl.textContent = 'Your assigned queue is clear';
+      } else {
+        emptyTitleEl.textContent = 'No tickets logged yet';
+      }
     }
     if (emptyDescEl) {
-      emptyDescEl.textContent = filtered
-        ? 'No tickets match your current search or filter criteria. Try broadening or clearing your filters.'
-        : isMyTicketsEmpty
-          ? `No tickets are currently assigned to ${identity.name}. You can switch to "All tickets" or raise a new ticket.`
-          : 'Centralise employee hardware, software, network, and access requests by raising the first ticket.';
+      if (filtered) {
+        emptyDescEl.textContent =
+          'No tickets match your current search or filter criteria. Try broadening or clearing your filters.';
+      } else if (!isMgr && !isTech) {
+        emptyDescEl.textContent =
+          'Raise an IT support request to track its status, priority, and updates here.';
+      } else if (isTech && !isMgr) {
+        emptyDescEl.textContent = `No tickets are currently assigned to or raised by ${identity.name}.`;
+      } else if (isMyTicketsEmpty) {
+        emptyDescEl.textContent = `No tickets are currently assigned to ${identity.name}. You can switch to "All tickets" or raise a new ticket.`;
+      } else {
+        emptyDescEl.textContent =
+          'Centralise employee hardware, software, network, and access requests by raising the first ticket.';
+      }
     }
     if (emptyRaiseBtn) {
       emptyRaiseBtn.classList.toggle('is-hidden', filtered);
@@ -376,7 +428,7 @@
     state.sort = 'default';
     state.page = 1;
     state.explicitAll = false;
-    state.assignee = isTechnicianIdentity(identity) ? identity.name : '';
+    state.assignee = isManagerIdentity(identity) ? identity.name : '';
     syncFilterInputs();
     fetchTickets();
   }
@@ -384,7 +436,7 @@
   if (scopeMyTicketsBtn) {
     scopeMyTicketsBtn.addEventListener('click', () => {
       const identity = getActiveIdentity();
-      if (!isTechnicianIdentity(identity)) return;
+      if (!isManagerIdentity(identity)) return;
       state.assignee = identity.name;
       state.explicitAll = false;
       state.page = 1;
@@ -395,6 +447,7 @@
 
   if (scopeAllTicketsBtn) {
     scopeAllTicketsBtn.addEventListener('click', () => {
+      if (!isManagerIdentity()) return;
       state.assignee = '';
       state.explicitAll = true;
       state.page = 1;
@@ -468,7 +521,7 @@
 
   window.addEventListener('identity:change', (event) => {
     const nextIdentity = (event && event.detail) || getActiveIdentity();
-    if (isTechnicianIdentity(nextIdentity)) {
+    if (isManagerIdentity(nextIdentity)) {
       state.assignee = nextIdentity.name;
       state.explicitAll = false;
     } else {

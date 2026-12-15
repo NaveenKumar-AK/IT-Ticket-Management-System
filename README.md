@@ -97,11 +97,11 @@ npm run bench         # Seed 10,000 tickets in-memory & benchmark GET /api/ticke
 | Action | Employee | Technician | Manager (`isManager: true`) |
 |---|---|---|---|
 | Raise ticket (`POST /api/tickets`) | Yes | Yes | Yes |
-| View list & detail (`GET /api/tickets*`) | Yes | Yes | Yes |
-| Add comment (`POST /api/tickets/:id/comments`) | Yes | Yes | Yes |
+| View list & detail (`GET /api/tickets*`) | Own raised tickets only | Assigned & own tickets only | **All tickets** |
+| Add comment (`POST /api/tickets/:id/comments`) | Own raised tickets only | Assigned & own tickets | **Yes (any ticket)** |
 | Transfer open ticket (`PATCH /api/tickets/:id/transfer`) | No (`403`) | Current assignee only | Any open ticket |
 | Advance / Resolve status (`PATCH /api/tickets/:id/status`) | No (`403`) | Current assignee only | Any ticket |
-| Reopen Resolved ticket (`PATCH /api/tickets/:id/status`) | Yes | Yes | Yes |
+| Reopen Resolved ticket (`PATCH /api/tickets/:id/status`) | Own raised tickets only | Assigned & own tickets | **Yes (any ticket)** |
 | Set priority (`PATCH /api/tickets/:id/priority`) | No (`403`) | Current assignee only | Any open ticket |
 | Manager Dashboard (`GET /api/dashboard`) | No (`403`) | No (`403`) | **Yes** |
 

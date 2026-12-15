@@ -166,6 +166,18 @@ const TicketSchema = new Schema(
         `Requester name cannot exceed ${FIELD_LIMITS.USER_NAME_MAX} characters`,
       ],
     },
+    requesterId: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
+    requesterEmail: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: null,
+    },
     category: {
       type: String,
       required: [true, 'Category is required'],

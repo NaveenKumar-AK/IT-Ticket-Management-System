@@ -6,11 +6,12 @@ process.env.NODE_ENV = 'test';
 const app = require('../src/app');
 const Ticket = require('../src/models/Ticket');
 const User = require('../src/models/User');
-const { createEmployeeAgent } = require('./helpers/authHelper');
+const { createEmployeeAgent, createTechnicianAgent } = require('./helpers/authHelper');
 const {
   ROLES,
   STATUSES,
   HISTORY_TYPES,
+  TECHNICIANS,
   TECHNICIAN_NAMES,
   HTTP_STATUS,
   ERROR_CODES,
@@ -148,9 +149,9 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
     expect(res.text).toContain('/js/tickets.js');
   });
 
-  it('sorts open tickets oldest-first then resolved by most recent and computes age and transfer flags', async () => {
+  it('sorts open tickets oldest-first then resolved by most recent and computes age and transfer flags (Manager full view)', async () => {
     await seedReadFixtures();
-    const { agent } = await createEmployeeAgent(app);
+    const { agent } = await createTechnicianAgent(app, TECHNICIANS[0]);
 
     const res = await agent.get('/api/tickets');
     expect(res.status).toBe(HTTP_STATUS.OK);
@@ -174,9 +175,9 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
     expect(fourth.ageLabel).toBe('resolved in 7 days');
   });
 
-  it('filters by status, technician, and literal "unassigned"', async () => {
+  it('filters by status, technician, and literal "unassigned" for IT Manager', async () => {
     await seedReadFixtures();
-    const { agent } = await createEmployeeAgent(app);
+    const { agent } = await createTechnicianAgent(app, TECHNICIANS[0]);
 
     const statusRes = await agent.get('/api/tickets?status=Reopened');
     expect(statusRes.status).toBe(HTTP_STATUS.OK);
@@ -193,7 +194,7 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
 
   it('supports case-insensitive partial search on title and requesterName with safe regex escaping', async () => {
     await seedReadFixtures();
-    const { agent } = await createEmployeeAgent(app);
+    const { agent } = await createTechnicianAgent(app, TECHNICIANS[0]);
 
     const byTitlePartial = await agent.get('/api/tickets?q=flicker');
     expect(byTitlePartial.status).toBe(HTTP_STATUS.OK);
@@ -210,7 +211,7 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
 
   it('combines status, assignee, and q filters with AND logic', async () => {
     await seedReadFixtures();
-    const { agent } = await createEmployeeAgent(app);
+    const { agent } = await createTechnicianAgent(app, TECHNICIANS[0]);
 
     const combinedRes = await agent.get(
       `/api/tickets?status=In%20Progress&assignee=${encodeURIComponent(TECHNICIAN_NAMES[0])}&q=alice`
@@ -229,7 +230,7 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
 
   it('handles pagination boundaries and rejects invalid query params', async () => {
     await seedReadFixtures();
-    const { agent } = await createEmployeeAgent(app);
+    const { agent } = await createTechnicianAgent(app, TECHNICIANS[0]);
 
     const page1 = await agent.get('/api/tickets?page=1&limit=2');
     expect(page1.status).toBe(HTTP_STATUS.OK);
@@ -254,10 +255,10 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
     expect(badLimit.status).toBe(HTTP_STATUS.BAD_REQUEST);
   });
 
-  it('fetches full ticket details on GET /api/tickets/:id and validates ObjectId / 404', async () => {
+  it('fetches full ticket details on GET /api/tickets/:id for IT Manager and validates ObjectId / 404', async () => {
     const docs = await seedReadFixtures();
     const target = docs[4];
-    const { agent } = await createEmployeeAgent(app);
+    const { agent } = await createTechnicianAgent(app, TECHNICIANS[0]);
 
     const detailRes = await agent.get(`/api/tickets/${target._id}`);
     expect(detailRes.status).toBe(HTTP_STATUS.OK);
@@ -274,5 +275,70 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
     const missingRes = await agent.get(`/api/tickets/${missingId}`);
     expect(missingRes.status).toBe(HTTP_STATUS.NOT_FOUND);
     expect(missingRes.body.error.code).toBe(ERROR_CODES.NOT_FOUND);
+  });
+
+  it('restricts employees strictly to their own raised tickets and their statuses, and restricts non-manager technicians to assigned/own tickets', async () => {
+    const empA = await createEmployeeAgent(app, {
+      name: 'Jordan Lee',
+      email: 'jordan.a@company.com',
+    });
+    const empB = await createEmployeeAgent(app, {
+      name: 'Jordan Lee', // Same display name, different authenticated user ID
+      email: 'jordan.b@company.com',
+    });
+    const mgr = await createTechnicianAgent(app, TECHNICIANS[0]);
+    const priya = await createTechnicianAgent(app, TECHNICIANS[1]);
+    const marcus = await createTechnicianAgent(app, TECHNICIANS[2]);
+
+    // Employee A creates 2 tickets (assigned to Alex [0] and Priya [1] via round-robin)
+    const a1 = await empA.agent
+      .post('/api/tickets')
+      .set('X-CSRF-Token', empA.csrfToken)
+      .send({ requesterName: '   ', category: 'Hardware', title: 'Emp A laptop issue' });
+    const a2 = await empA.agent
+      .post('/api/tickets')
+      .set('X-CSRF-Token', empA.csrfToken)
+      .send({ requesterName: 'Jordan Lee', category: 'Software', title: 'Emp A Excel crash' });
+
+    // Employee B creates 1 ticket (assigned to Marcus [2])
+    const b1 = await empB.agent
+      .post('/api/tickets')
+      .set('X-CSRF-Token', empB.csrfToken)
+      .send({ requesterName: 'Jordan Lee', category: 'Network', title: 'Emp B VPN issue' });
+
+    // Employee A sees ONLY their 2 tickets and their statuses
+    const listA = await empA.agent.get('/api/tickets');
+    expect(listA.status).toBe(HTTP_STATUS.OK);
+    expect(listA.body.total).toBe(2);
+    expect(listA.body.items.map((t) => t.title)).toEqual(
+      expect.arrayContaining(['Emp A laptop issue', 'Emp A Excel crash'])
+    );
+
+    // Employee A gets 403 when trying to view Employee B's ticket detail
+    const aViewB = await empA.agent.get(`/api/tickets/${b1.body.ticket._id}`);
+    expect(aViewB.status).toBe(HTTP_STATUS.FORBIDDEN);
+    expect(aViewB.body.error.code).toBe(ERROR_CODES.FORBIDDEN);
+
+    // Employee B sees ONLY their 1 ticket (even with matching display name!)
+    const listB = await empB.agent.get('/api/tickets');
+    expect(listB.status).toBe(HTTP_STATUS.OK);
+    expect(listB.body.total).toBe(1);
+    expect(listB.body.items[0].title).toBe('Emp B VPN issue');
+
+    // Non-manager Technician Priya sees only her assigned ticket (a2), NOT Marcus's (b1) or Alex's (a1)
+    const listPriya = await priya.agent.get('/api/tickets');
+    expect(listPriya.status).toBe(HTTP_STATUS.OK);
+    expect(listPriya.body.items.map((t) => t.title)).toEqual(['Emp A Excel crash']);
+    const priyaViewMarcus = await priya.agent.get(`/api/tickets/${b1.body.ticket._id}`);
+    expect(priyaViewMarcus.status).toBe(HTTP_STATUS.FORBIDDEN);
+
+    const listMarcus = await marcus.agent.get('/api/tickets');
+    expect(listMarcus.status).toBe(HTTP_STATUS.OK);
+    expect(listMarcus.body.items.map((t) => t.title)).toEqual(['Emp B VPN issue']);
+
+    // IT Manager sees ALL 3 tickets
+    const listMgr = await mgr.agent.get('/api/tickets');
+    expect(listMgr.status).toBe(HTTP_STATUS.OK);
+    expect(listMgr.body.total).toBe(3);
   });
 });

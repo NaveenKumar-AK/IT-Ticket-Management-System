@@ -6,7 +6,7 @@ const { HTTP_STATUS } = require('../config/constants');
  * Handles GET /api/tickets — returns filtered, sorted, paginated tickets.
  */
 const list = asyncHandler(async (req, res) => {
-  const result = await ticketService.listTickets(req.query);
+  const result = await ticketService.listTickets(req.query, req.user);
   res.status(HTTP_STATUS.OK).json(result);
 });
 
@@ -14,7 +14,7 @@ const list = asyncHandler(async (req, res) => {
  * Handles GET /api/tickets/:id — returns full ticket detail with comments and history.
  */
 const getById = asyncHandler(async (req, res) => {
-  const ticket = await ticketService.getTicketById(req.params.id);
+  const ticket = await ticketService.getTicketById(req.params.id, req.user);
   res.status(HTTP_STATUS.OK).json({ ticket });
 });
 

@@ -3,13 +3,17 @@
 <section class="queue-header-bar">
   <div>
     <span class="eyebrow">Operations Desk</span>
-    <h2 class="queue-title">All Support Tickets</h2>
+    <h2 class="queue-title" id="ticketsQueueTitle">
+      <%= currentUser && currentUser.isManager
+        ? 'All Support Tickets'
+        : (currentUser && currentUser.role === roles.TECHNICIAN ? 'My Assigned Tickets' : 'My Support Tickets') %>
+    </h2>
     <p class="queue-subtitle" id="queueSummaryText">
       Open tickets sorted oldest-first; overdue threshold set to <strong><%= ageingThresholdDays %></strong> days.
     </p>
   </div>
   <div class="queue-header-actions">
-    <div id="techScopeTabs" class="scope-tabs is-hidden" role="group" aria-label="Technician queue view">
+    <div id="techScopeTabs" class="scope-tabs <%= currentUser && currentUser.isManager ? '' : 'is-hidden' %>" role="group" aria-label="Manager queue view">
       <button type="button" id="scopeMyTicketsBtn" class="scope-tab is-active">My tickets</button>
       <button type="button" id="scopeAllTicketsBtn" class="scope-tab">All tickets</button>
     </div>
@@ -40,7 +44,7 @@
       </select>
     </div>
 
-    <div class="filter-field">
+    <div class="filter-field <%= currentUser && currentUser.isManager ? '' : 'is-hidden' %>" id="assigneeFilterField">
       <label class="field-caption" for="filterAssignee">Assignee</label>
       <select id="filterAssignee" class="form-control">
         <option value="">All Technicians</option>

@@ -60,16 +60,126 @@ function enrichTicketReadModel(ticket, now = new Date()) {
   };
 }
 /**
+ * Checks whether an authenticated actor is the requester/owner of a ticket.
+ * Supports both User-ID-bound tickets and legacy seeded tickets matched by name.
+ * @param {object} ticket - Ticket document or plain object.
+ * @param {{ id?: string, name?: string, email?: string }} actor
+ * @returns {boolean}
+ */
+function isTicketOwner(ticket, actor) {
+  if (!ticket || !actor) {
+    return false;
+  }
+
+  if (ticket.requesterId) {
+    return Boolean(actor.id && String(ticket.requesterId) === String(actor.id));
+  }
+
+  if (ticket.requesterEmail && actor.email) {
+    return ticket.requesterEmail.toLowerCase() === actor.email.toLowerCase();
+  }
+
+  if (actor.name) {
+    if (ticket.requesterName === actor.name) {
+      return true;
+    }
+    const createdBy =
+      Array.isArray(ticket.history) && ticket.history[0] ? ticket.history[0].by : null;
+    if (createdBy && createdBy === actor.name) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Evaluates whether an authenticated user can access (view / comment / own-reopen) a ticket.
+ * - IT Manager (isManager: true): all tickets.
+ * - Non-manager Technician: tickets assigned to them or raised by them.
+ * - Normal Employee: only tickets they raised.
+ * @param {object} ticket
+ * @param {{ id?: string, name?: string, email?: string, role?: string, isManager?: boolean }} actor
+ * @returns {boolean}
+ */
+function canActorAccessTicket(ticket, actor) {
+  if (!ticket || !actor) {
+    return false;
+  }
+  if (actor.role === ROLES.TECHNICIAN && actor.isManager) {
+    return true;
+  }
+  if (actor.role === ROLES.TECHNICIAN) {
+    const isAssignee = Boolean(ticket.assignee && actor.name && ticket.assignee === actor.name);
+    return isAssignee || isTicketOwner(ticket, actor);
+  }
+  if (actor.role === ROLES.EMPLOYEE) {
+    return isTicketOwner(ticket, actor);
+  }
+  return false;
+}
+
+/**
+ * Builds the MongoDB visibility filter for ticket listing based on the caller's role.
+ * - IT Manager: null (unrestricted visibility across all tickets).
+ * - Non-manager Technician: assigned tickets or tickets raised by them.
+ * - Normal Employee: strictly tickets raised by them.
+ * @param {{ id?: string, name?: string, email?: string, role?: string, isManager?: boolean }} actor
+ * @returns {object | null}
+ */
+function buildAccessScopeFilter(actor) {
+  if (!actor) {
+    return null;
+  }
+
+  if (actor.role === ROLES.TECHNICIAN && actor.isManager) {
+    return null;
+  }
+
+  const ownerBranches = [];
+  if (actor.id && mongoose.isValidObjectId(actor.id)) {
+    ownerBranches.push({ requesterId: new mongoose.Types.ObjectId(actor.id) });
+  }
+  if (actor.email) {
+    ownerBranches.push({ requesterEmail: actor.email.toLowerCase() });
+  }
+  if (actor.name) {
+    ownerBranches.push({
+      requesterId: null,
+      $or: [{ requesterName: actor.name }, { 'history.0.by': actor.name }],
+    });
+  }
+
+  if (actor.role === ROLES.TECHNICIAN) {
+    return {
+      $or: [{ assignee: actor.name }, ...ownerBranches],
+    };
+  }
+
+  if (ownerBranches.length === 0) {
+    return { _id: null };
+  }
+
+  return ownerBranches.length === 1 ? ownerBranches[0] : { $or: ownerBranches };
+}
+
+/**
  * Builds a combined MongoDB match filter where all provided criteria combine with AND.
  * Uses a safe escaped case-insensitive regex for partial title / requesterName search.
  * @param {object} filters
  * @param {string} [filters.status]
  * @param {string} [filters.assignee]
  * @param {string} [filters.q]
+ * @param {object | null} [filters.actor] - Optional authenticated actor for role scoping.
  * @returns {object}
  */
-function buildTicketMatchFilter({ status, assignee, q } = {}) {
+function buildTicketMatchFilter({ status, assignee, q, actor } = {}) {
   const conditions = [];
+
+  const scopeFilter = actor ? buildAccessScopeFilter(actor) : null;
+  if (scopeFilter) {
+    conditions.push(scopeFilter);
+  }
 
   if (status) {
     conditions.push({ status });
@@ -98,7 +208,7 @@ function buildTicketMatchFilter({ status, assignee, q } = {}) {
 /**
  * Lists tickets with AND-combined filters, safe partial search, whitelisted sorting
  * (default: open tickets oldest-first, then resolved by most recent), pagination,
- * and computed age/overdue fields.
+ * role-based visibility scoping, and computed age/overdue fields.
  * @param {object} [query={}] - Validated query parameters.
  * @param {string} [query.status]
  * @param {string} [query.assignee]
@@ -106,17 +216,21 @@ function buildTicketMatchFilter({ status, assignee, q } = {}) {
  * @param {number} [query.page=1]
  * @param {number} [query.limit=PAGE_SIZE]
  * @param {string} [query.sort='default']
+ * @param {object | null} [actor=null] - Authenticated actor from req.user.
  * @returns {Promise<{ items: Array<object>, page: number, limit: number, total: number, totalPages: number }>}
  */
-async function listTickets({
-  status,
-  assignee,
-  q,
-  page = 1,
-  limit = PAGE_SIZE,
-  sort = SORT_OPTIONS.DEFAULT,
-} = {}) {
-  const matchStage = buildTicketMatchFilter({ status, assignee, q });
+async function listTickets(
+  {
+    status,
+    assignee,
+    q,
+    page = 1,
+    limit = PAGE_SIZE,
+    sort = SORT_OPTIONS.DEFAULT,
+  } = {},
+  actor = null
+) {
+  const matchStage = buildTicketMatchFilter({ status, assignee, q, actor });
   const skip = (page - 1) * limit;
 
   const pipeline = [{ $match: matchStage }];
@@ -193,11 +307,13 @@ async function listTickets({
 
 /**
  * Retrieves a single ticket by ObjectId including comments, history, and age fields.
- * Rejects invalid ObjectIds with 400 and missing tickets with 404.
+ * Enforces role-based visibility (manager sees all; employees only own; technicians assigned/own).
+ * Rejects invalid ObjectIds with 400, missing tickets with 404, unauthorized with 403.
  * @param {string} ticketId - MongoDB ObjectId string.
+ * @param {object | null} [actor=null] - Authenticated actor from req.user.
  * @returns {Promise<object>} Enriched ticket JSON.
  */
-async function getTicketById(ticketId) {
+async function getTicketById(ticketId, actor = null) {
   if (!mongoose.isValidObjectId(ticketId)) {
     throw new AppError(
       HTTP_STATUS.BAD_REQUEST,
@@ -212,6 +328,14 @@ async function getTicketById(ticketId) {
       HTTP_STATUS.NOT_FOUND,
       ERROR_CODES.NOT_FOUND,
       'Ticket not found'
+    );
+  }
+
+  if (actor && !canActorAccessTicket(doc, actor)) {
+    throw new AppError(
+      HTTP_STATUS.FORBIDDEN,
+      ERROR_CODES.FORBIDDEN,
+      'You do not have permission to view this ticket'
     );
   }
 
@@ -244,6 +368,8 @@ async function createTicket(input, actor) {
 
       return {
         requesterName,
+        requesterId: actor && actor.id && mongoose.isValidObjectId(actor.id) ? actor.id : null,
+        requesterEmail: actor && actor.email ? actor.email.toLowerCase() : null,
         category: input.category,
         title: input.title,
         description: input.description || '',
@@ -438,6 +564,14 @@ async function changeTicketStatus(ticketId, { status, resolutionNote, reason }, 
       HTTP_STATUS.FORBIDDEN,
       ERROR_CODES.FORBIDDEN,
       permission.reason
+    );
+  }
+
+  if (status === STATUSES.REOPENED && !canActorAccessTicket(existing, actor)) {
+    throw new AppError(
+      HTTP_STATUS.FORBIDDEN,
+      ERROR_CODES.FORBIDDEN,
+      'You can only reopen tickets assigned to you or raised by you'
     );
   }
 
@@ -710,6 +844,23 @@ async function addComment(ticketId, { text }, actor) {
     );
   }
 
+  const existing = await Ticket.findById(ticketId);
+  if (!existing) {
+    throw new AppError(
+      HTTP_STATUS.NOT_FOUND,
+      ERROR_CODES.NOT_FOUND,
+      'Ticket not found'
+    );
+  }
+
+  if (actor && !canActorAccessTicket(existing, actor)) {
+    throw new AppError(
+      HTTP_STATUS.FORBIDDEN,
+      ERROR_CODES.FORBIDDEN,
+      'You do not have permission to comment on this ticket'
+    );
+  }
+
   const commentId = new mongoose.Types.ObjectId();
   const now = new Date();
   const newComment = {
@@ -758,6 +909,8 @@ async function addComment(ticketId, { text }, actor) {
 }
 
 module.exports = {
+  buildAccessScopeFilter,
+  canActorAccessTicket,
   buildTicketMatchFilter,
   listTickets,
   getTicketById,

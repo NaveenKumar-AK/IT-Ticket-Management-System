@@ -233,6 +233,18 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
       .set('X-CSRF-Token', tech3Client.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
     expect(otherTechRes.status).toBe(HTTP_STATUS.FORBIDDEN);
+
+    // Another employee cannot reopen someone else's resolved ticket
+    const resolvedByJordan = await seedTicket({ status: STATUSES.RESOLVED, assignee: TECH_2.name });
+    const otherEmp = await createEmployeeAgent(app, {
+      name: 'Other Employee',
+      email: 'other.employee@company.com',
+    });
+    const otherEmpReopen = await otherEmp.agent
+      .patch(`/api/tickets/${resolvedByJordan._id}/status`)
+      .set('X-CSRF-Token', otherEmp.csrfToken)
+      .send({ status: STATUSES.REOPENED, reason: 'Trying to reopen someone else ticket.' });
+    expect(otherEmpReopen.status).toBe(HTTP_STATUS.FORBIDDEN);
   });
 
   it('returns 409 with latest ticket on concurrent status modification', async () => {

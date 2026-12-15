@@ -23,12 +23,12 @@ const PERMISSIONS = Object.freeze({
   [ACTIONS.VIEW]: Object.freeze({
     roles: Object.freeze([ROLES.EMPLOYEE, ROLES.TECHNICIAN]),
     managerOnly: false,
-    description: 'View ticket list and ticket details',
+    description: 'IT Manager sees all tickets; technicians see assigned/own tickets; employees see only tickets they raised',
   }),
   [ACTIONS.COMMENT]: Object.freeze({
     roles: Object.freeze([ROLES.EMPLOYEE, ROLES.TECHNICIAN]),
     managerOnly: false,
-    description: 'Add a comment to a ticket',
+    description: 'Add a comment to a permitted ticket (own ticket for employee; assigned/own for technician; any for manager)',
   }),
   [ACTIONS.TRANSFER]: Object.freeze({
     roles: Object.freeze([ROLES.TECHNICIAN]),

@@ -13,6 +13,7 @@ const env = require('../src/config/env');
 const { connectDB, disconnectDB } = require('../src/config/db');
 const Ticket = require('../src/models/Ticket');
 const User = require('../src/models/User');
+const authService = require('../src/services/authService');
 const app = require('../src/app');
 const { pickTechnician } = require('../src/services/roundRobin');
 const {
@@ -183,30 +184,35 @@ async function runBenchmark(mongoUri = env.MONGO_URI) {
   const server = benchApp.listen(0);
   const { port } = server.address();
 
-  const benchEmail = `bench.user.${Date.now()}@company.com`;
+  const benchEmail = `bench.manager.${Date.now()}@company.com`;
   let cookieHeader = '';
   let benchmarkUserId = null;
 
   try {
+    const invite = await authService.provisionPrivilegedInvite({
+      name: 'Benchmark Manager',
+      email: benchEmail,
+      isManager: true,
+    });
+
     const csrfRes = await requestJson(port, '/api/auth/csrf');
     cookieHeader = mergeCookies(cookieHeader, csrfRes.cookies);
     const csrfToken = csrfRes.body.csrfToken;
 
-    const regRes = await requestJson(port, '/api/auth/register', {
+    const actRes = await requestJson(port, '/api/auth/activate', {
       method: 'POST',
       headers: {
         Cookie: cookieHeader,
         'X-CSRF-Token': csrfToken,
       },
       body: {
-        name: 'Benchmark User',
-        email: benchEmail,
+        token: invite.inviteToken,
         password: 'BenchPassword123!',
         confirmPassword: 'BenchPassword123!',
       },
     });
-    cookieHeader = mergeCookies(cookieHeader, regRes.cookies);
-    benchmarkUserId = regRes.body && regRes.body.user && regRes.body.user.id;
+    cookieHeader = mergeCookies(cookieHeader, actRes.cookies);
+    benchmarkUserId = actRes.body && actRes.body.user && actRes.body.user.id;
 
     const paths = [
       '/api/tickets?page=1&limit=20',
