@@ -200,16 +200,12 @@ Because authentication uses HTTP-only `SameSite=Lax` session cookies (`express-s
    - In Vercel, click **Add New → Project**, import this GitHub repository (leave Root Directory as `.` and Framework Preset as `Other`), and click **Deploy**.
    - Vercel serves `/css/*` and `/js/*` from `src/public` and proxies `/`, `/login`, `/register`, `/activate`, `/tickets`, `/raise`, `/dashboard`, `/api/*`, and `/health` to Render under the same origin.
 
-4. **Seed Data & Provision Technician/Manager Accounts**:
-   - Run once from your terminal against your Atlas `MONGO_URI`:
-     ```bash
-     # Optional: seed 25 sample tickets
-     MONGO_URI="<your-atlas-uri>" npm run seed
-
-     # Required: generate one-time activation links for Alex Rivera, Priya Nair, Marcus Chen, Dev Patel
-     MONGO_URI="<your-atlas-uri>" node seed/provision-technicians.js
-     ```
-   - Open each generated `/activate?token=...` path on your **Vercel URL** (`https://<your-app>.vercel.app/activate?token=...`) to set passwords.
+4. **Demo Accounts & Sample Data (Auto-Seeded on Boot)**:
+   - Unless `AUTO_SEED_DEMO=false` is set, the server automatically runs idempotent ticket (`seed/seed.js`) and demo account (`seed/seedDemoUsers.js`) seeding on startup so all roles work immediately on deploy:
+     - **Manager**: `alex.rivera@company.com` / `Manager@123`
+     - **Technician**: `priya.nair@company.com`, `marcus.chen@company.com`, `dev.patel@company.com` / `Tech@1234`
+     - **Employee**: `neha.kapoor@company.com`, `jordan.lee@company.com` / `Employee@123`
+   - *(For real internal production rollouts, set `AUTO_SEED_DEMO=false` and onboard staff using `node seed/provision-technicians.js` + `/activate?token=...`.)*
 
 ### Docker & Production Checklist
 

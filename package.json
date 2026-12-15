@@ -12,6 +12,7 @@
     "test": "jest --runInBand",
     "coverage": "jest --runInBand --coverage",
     "seed": "node seed/seed.js",
+    "seed:demo": "node seed/seedDemoUsers.js",
     "bench": "node seed/load-seed.js --memory --count=10000 --benchmark"
   },
   "jest": {
