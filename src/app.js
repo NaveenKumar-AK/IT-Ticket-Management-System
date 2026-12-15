@@ -1,5 +1,6 @@
 const path = require('path');
 const express = require('express');
+const mongoose = require('mongoose');
 const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
@@ -120,12 +121,19 @@ function createApp({ sessionStore, authRateLimitMax } = {}) {
     sessionStore ||
     (env.IS_TEST
       ? new session.MemoryStore()
-      : MongoStore.create({
-          mongoUrl: env.MONGO_URI,
-          collectionName: SESSION.COLLECTION_NAME,
-          ttl: SESSION.TTL_SECONDS,
-          stringify: true,
-        }));
+      : mongoose.connection.readyState === 1
+        ? MongoStore.create({
+            client: mongoose.connection.getClient(),
+            collectionName: SESSION.COLLECTION_NAME,
+            ttl: SESSION.TTL_SECONDS,
+            stringify: true,
+          })
+        : MongoStore.create({
+            mongoUrl: env.MONGO_URI,
+            collectionName: SESSION.COLLECTION_NAME,
+            ttl: SESSION.TTL_SECONDS,
+            stringify: true,
+          }));
 
   app.use(
     session({
