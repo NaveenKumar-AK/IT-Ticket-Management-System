@@ -26,13 +26,13 @@ function sanitizeText(input) {
  * @param {unknown} value - Untrusted input value.
  * @returns {unknown} Sanitised deep copy.
  */
-function sanitizeInput(value) {
+function sanitizeInput(value, { preserveTextKeys = new Set() } = {}) {
   if (typeof value === 'string') {
     return sanitizeText(value);
   }
 
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeInput(item));
+    return value.map((item) => sanitizeInput(item, { preserveTextKeys }));
   }
 
   if (value !== null && typeof value === 'object') {
@@ -41,7 +41,11 @@ function sanitizeInput(value) {
       if (key.startsWith('$') || key.includes('.') || FORBIDDEN_KEYS.has(key)) {
         continue;
       }
-      cleanObj[key] = sanitizeInput(val);
+      if (preserveTextKeys.has(key) && typeof val === 'string') {
+        cleanObj[key] = val;
+      } else {
+        cleanObj[key] = sanitizeInput(val, { preserveTextKeys });
+      }
     }
     return cleanObj;
   }

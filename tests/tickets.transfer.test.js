@@ -4,14 +4,17 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 
 process.env.NODE_ENV = 'test';
 
-const app = require('../src/app');
+const app = require('../src/app').createApp({ authRateLimitMax: 500 });
 const Ticket = require('../src/models/Ticket');
+const User = require('../src/models/User');
 const {
-  ROLES,
+  createEmployeeAgent,
+  createAllTechnicianAgents,
+} = require('./helpers/authHelper');
+const {
   STATUSES,
   HISTORY_TYPES,
   TECHNICIANS,
-  HEADERS,
   HTTP_STATUS,
   ERROR_CODES,
 } = require('../src/config/constants');
@@ -29,12 +32,12 @@ jest.setTimeout(60000);
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
-  await Ticket.init();
+  await Promise.all([Ticket.init(), User.init()]);
 });
 
 afterEach(async () => {
   jest.restoreAllMocks();
-  await Ticket.deleteMany({});
+  await Promise.all([Ticket.deleteMany({}), User.deleteMany({})]);
 });
 
 afterAll(async () => {
@@ -45,11 +48,16 @@ afterAll(async () => {
 });
 
 describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
-  function headersFor(user) {
-    return {
-      [HEADERS.USER_NAME]: user.name,
-      [HEADERS.USER_ROLE]: user.role || ROLES.TECHNICIAN,
-    };
+  let techAgents;
+  let empSession;
+
+  beforeEach(async () => {
+    techAgents = await createAllTechnicianAgents(app);
+    empSession = await createEmployeeAgent(app, { name: 'Jordan Lee' });
+  });
+
+  function techClient(tech) {
+    return techAgents[tech.name];
   }
 
   async function createTicketWithAssignee(targetTechName, status = STATUSES.NEW) {
@@ -80,9 +88,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('transfers an open ticket when requested by the current assignee with a valid note', async () => {
     const ticket = await createTicketWithAssignee(TECH_2.name, STATUSES.IN_PROGRESS);
 
-    const res = await request(app)
+    const actor = techClient(TECH_2);
+    const res = await actor.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', actor.csrfToken)
       .send({
         toTechnician: TECH_3.name,
         note: 'Requires physical hardware bench testing at office.',
@@ -105,17 +114,18 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('rejects missing note and short note (< 10 chars) with 400 validation error', async () => {
     const ticket = await createTicketWithAssignee(TECH_2.name);
 
-    const missingNoteRes = await request(app)
+    const actor = techClient(TECH_2);
+    const missingNoteRes = await actor.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', actor.csrfToken)
       .send({ toTechnician: TECH_3.name });
 
     expect(missingNoteRes.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(missingNoteRes.body.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
 
-    const shortNoteRes = await request(app)
+    const shortNoteRes = await actor.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', actor.csrfToken)
       .send({ toTechnician: TECH_3.name, note: 'too short' });
 
     expect(shortNoteRes.status).toBe(HTTP_STATUS.BAD_REQUEST);
@@ -127,9 +137,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
     const otherTech = NON_MANAGERS[1];
     const ticket = await createTicketWithAssignee(owner.name);
 
-    const res = await request(app)
+    const otherClient = techClient(otherTech);
+    const res = await otherClient.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(otherTech))
+      .set('X-CSRF-Token', otherClient.csrfToken)
       .send({
         toTechnician: MANAGER.name,
         note: 'Trying to steal someone else ticket.',
@@ -143,9 +154,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('allows the manager to transfer any open ticket regardless of current assignee', async () => {
     const ticket = await createTicketWithAssignee(TECH_2.name);
 
-    const res = await request(app)
+    const mgrClient = techClient(MANAGER);
+    const res = await mgrClient.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(MANAGER))
+      .set('X-CSRF-Token', mgrClient.csrfToken)
       .send({
         toTechnician: TECH_3.name,
         note: 'Rebalancing workload while Priya is out for training.',
@@ -162,9 +174,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('rejects transferring to the current assignee (self-transfer) with 409', async () => {
     const ticket = await createTicketWithAssignee(TECH_2.name);
 
-    const res = await request(app)
+    const actor = techClient(TECH_2);
+    const res = await actor.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', actor.csrfToken)
       .send({
         toTechnician: TECH_2.name,
         note: 'Attempted transfer to myself with valid note.',
@@ -177,9 +190,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('rejects invalid target technician with 400 validation error', async () => {
     const ticket = await createTicketWithAssignee(TECH_2.name);
 
-    const res = await request(app)
+    const actor = techClient(TECH_2);
+    const res = await actor.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', actor.csrfToken)
       .send({
         toTechnician: 'Nonexistent Tech',
         note: 'Valid length transfer explanation.',
@@ -192,9 +206,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('rejects transferring a Resolved ticket with 409 "reopen the ticket first"', async () => {
     const ticket = await createTicketWithAssignee(TECH_1.name, STATUSES.RESOLVED);
 
-    const res = await request(app)
+    const actor = techClient(TECH_1);
+    const res = await actor.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_1))
+      .set('X-CSRF-Token', actor.csrfToken)
       .send({
         toTechnician: TECH_2.name,
         note: 'Trying to transfer an already resolved ticket.',
@@ -208,9 +223,9 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('returns 403 when an employee attempts to transfer a ticket', async () => {
     const ticket = await createTicketWithAssignee(TECH_1.name);
 
-    const res = await request(app)
+    const res = await empSession.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set({ [HEADERS.USER_NAME]: 'Jordan Lee', [HEADERS.USER_ROLE]: ROLES.EMPLOYEE })
+      .set('X-CSRF-Token', empSession.csrfToken)
       .send({
         toTechnician: TECH_2.name,
         note: 'Employee attempting unauthorized transfer.',
@@ -244,9 +259,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
       return null;
     });
 
-    const res = await request(app)
+    const actor = techClient(TECH_2);
+    const res = await actor.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', actor.csrfToken)
       .send({
         toTechnician: TECH_1.name,
         note: 'Concurrent transfer attempt by Priya Nair.',
@@ -262,9 +278,10 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('returns 404 for old removed PATCH /api/tickets/:id/assign route', async () => {
     const ticket = await createTicketWithAssignee(TECH_1.name);
 
-    const res = await request(app)
+    const mgrClient = techClient(MANAGER);
+    const res = await mgrClient.agent
       .patch(`/api/tickets/${ticket._id}/assign`)
-      .set(headersFor(MANAGER))
+      .set('X-CSRF-Token', mgrClient.csrfToken)
       .send({ assignee: TECH_2.name });
 
     expect(res.status).toBe(HTTP_STATUS.NOT_FOUND);
@@ -273,7 +290,7 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('renders GET /tickets/:id detail view with transfer modal and audit timeline', async () => {
     const ticket = await createTicketWithAssignee(TECH_1.name);
 
-    const res = await request(app).get(`/tickets/${ticket._id}`);
+    const res = await empSession.agent.get(`/tickets/${ticket._id}`);
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.headers['content-type']).toMatch(/text\/html/);
     expect(res.text).toContain('transferModal');
@@ -286,18 +303,20 @@ describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
   it('keeps audit timeline entries strictly append-only and chronologically ordered across multiple transfers', async () => {
     const ticket = await createTicketWithAssignee(TECH_2.name);
 
-    const firstTransfer = await request(app)
+    const actor1 = techClient(TECH_2);
+    const firstTransfer = await actor1.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', actor1.csrfToken)
       .send({
         toTechnician: TECH_3.name,
         note: 'First handoff to hardware specialist Marcus.',
       });
     expect(firstTransfer.status).toBe(HTTP_STATUS.OK);
 
-    const secondTransfer = await request(app)
+    const mgrClient = techClient(MANAGER);
+    const secondTransfer = await mgrClient.agent
       .patch(`/api/tickets/${ticket._id}/transfer`)
-      .set(headersFor(MANAGER))
+      .set('X-CSRF-Token', mgrClient.csrfToken)
       .send({
         toTechnician: TECH_1.name,
         note: 'Second handoff escalated to IT manager Alex.',

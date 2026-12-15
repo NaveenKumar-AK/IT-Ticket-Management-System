@@ -1,13 +1,18 @@
 const http = require('http');
 const mongoose = require('mongoose');
+const { MongoStore } = require('connect-mongo');
 
-if (process.argv.includes('--memory') && !process.env.MONGO_URI) {
-  process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/it_helpdesk_bench';
+if (process.argv.includes('--memory')) {
+  process.env.NODE_ENV = 'test';
+  if (!process.env.MONGO_URI) {
+    process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/it_helpdesk_bench';
+  }
 }
 
 const env = require('../src/config/env');
 const { connectDB, disconnectDB } = require('../src/config/db');
 const Ticket = require('../src/models/Ticket');
+const User = require('../src/models/User');
 const app = require('../src/app');
 const { pickTechnician } = require('../src/services/roundRobin');
 const {
@@ -16,11 +21,10 @@ const {
   PRIORITY_LEVELS,
   STATUSES,
   STATUS_LIST,
-  ROLES,
+  SESSION,
   HISTORY_TYPES,
   ASSIGNMENT_METHODS,
   TECHNICIANS,
-  HEADERS,
 } = require('../src/config/constants');
 
 function parseArg(prefix, fallback) {
@@ -102,36 +106,65 @@ async function seedLoadTickets(count = 10000) {
   return inserted;
 }
 
-function requestJson(port, path) {
+function requestJson(port, path, { method = 'GET', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const startNs = process.hrtime.bigint();
+    const payload = body ? JSON.stringify(body) : null;
+    const reqHeaders = { ...headers };
+    if (payload) {
+      reqHeaders['Content-Type'] = 'application/json';
+      reqHeaders['Content-Length'] = Buffer.byteLength(payload);
+    }
+
     const req = http.request(
       {
         hostname: '127.0.0.1',
         port,
         path,
-        method: 'GET',
-        headers: {
-          [HEADERS.USER_NAME]: TECHNICIANS[0].name,
-          [HEADERS.USER_ROLE]: ROLES.TECHNICIAN,
-        },
+        method,
+        headers: reqHeaders,
       },
       (res) => {
         const chunks = [];
         res.on('data', (d) => chunks.push(d));
         res.on('end', () => {
           const ms = Number(process.hrtime.bigint() - startNs) / 1e6;
-          if (res.statusCode !== 200) {
-            reject(new Error(`Unexpected HTTP ${res.statusCode} on ${path}`));
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`Unexpected HTTP ${res.statusCode} on ${path}: ${Buffer.concat(chunks).toString('utf8')}`));
             return;
           }
-          resolve(ms);
+          resolve({
+            ms,
+            cookies: res.headers['set-cookie'] || [],
+            body: chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null,
+          });
         });
       }
     );
     req.on('error', reject);
+    if (payload) {
+      req.write(payload);
+    }
     req.end();
   });
+}
+
+function mergeCookies(existingCookie, setCookieHeaders) {
+  const jar = new Map();
+  if (existingCookie) {
+    for (const part of existingCookie.split(';')) {
+      const [k, ...rest] = part.trim().split('=');
+      if (k) jar.set(k, rest.join('='));
+    }
+  }
+  for (const raw of setCookieHeaders || []) {
+    const pair = raw.split(';')[0];
+    const [k, ...rest] = pair.split('=');
+    if (k) jar.set(k.trim(), rest.join('='));
+  }
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
 }
 
 function percentile(sortedValues, p) {
@@ -139,54 +172,92 @@ function percentile(sortedValues, p) {
   return sortedValues[Math.max(0, Math.min(sortedValues.length - 1, idx))];
 }
 
-async function runBenchmark() {
-  const server = app.listen(0);
+async function runBenchmark(mongoUri = env.MONGO_URI) {
+  const sessionStore = MongoStore.create({
+    mongoUrl: mongoUri,
+    collectionName: SESSION.COLLECTION_NAME,
+    ttl: SESSION.TTL_SECONDS,
+    stringify: true,
+  });
+  const benchApp = app.createApp({ sessionStore });
+  const server = benchApp.listen(0);
   const { port } = server.address();
 
-  const paths = [
-    '/api/tickets?page=1&limit=20',
-    '/api/tickets?status=In%20Progress&page=1&limit=20',
-    `/api/tickets?assignee=${encodeURIComponent(TECHNICIANS[0].name)}&page=1&limit=20`,
-    '/api/tickets?q=VPN&page=1&limit=20',
-    '/api/tickets?sort=newest&page=20&limit=20',
-  ];
+  const benchEmail = `bench.user.${Date.now()}@company.com`;
+  let cookieHeader = '';
+  let benchmarkUserId = null;
 
-  // Warm up connection pool & query plan cache
-  await requestJson(port, paths[0]);
+  try {
+    const csrfRes = await requestJson(port, '/api/auth/csrf');
+    cookieHeader = mergeCookies(cookieHeader, csrfRes.cookies);
+    const csrfToken = csrfRes.body.csrfToken;
 
-  const durations = [];
-  for (let round = 0; round < 8; round += 1) {
-    for (const path of paths) {
-      const ms = await requestJson(port, path);
-      durations.push(ms);
+    const regRes = await requestJson(port, '/api/auth/register', {
+      method: 'POST',
+      headers: {
+        Cookie: cookieHeader,
+        'X-CSRF-Token': csrfToken,
+      },
+      body: {
+        name: 'Benchmark User',
+        email: benchEmail,
+        password: 'BenchPassword123!',
+        confirmPassword: 'BenchPassword123!',
+      },
+    });
+    cookieHeader = mergeCookies(cookieHeader, regRes.cookies);
+    benchmarkUserId = regRes.body && regRes.body.user && regRes.body.user.id;
+
+    const paths = [
+      '/api/tickets?page=1&limit=20',
+      '/api/tickets?status=In%20Progress&page=1&limit=20',
+      `/api/tickets?assignee=${encodeURIComponent(TECHNICIANS[0].name)}&page=1&limit=20`,
+      '/api/tickets?q=VPN&page=1&limit=20',
+      '/api/tickets?sort=newest&page=20&limit=20',
+    ];
+
+    // Warm up connection pool & query plan cache
+    await requestJson(port, paths[0], { headers: { Cookie: cookieHeader } });
+
+    const durations = [];
+    for (let round = 0; round < 8; round += 1) {
+      for (const path of paths) {
+        const { ms } = await requestJson(port, path, { headers: { Cookie: cookieHeader } });
+        durations.push(ms);
+      }
     }
+
+    durations.sort((a, b) => a - b);
+    const stats = {
+      requests: durations.length,
+      minMs: Number(durations[0].toFixed(2)),
+      p50Ms: Number(percentile(durations, 50).toFixed(2)),
+      p95Ms: Number(percentile(durations, 95).toFixed(2)),
+      maxMs: Number(durations[durations.length - 1].toFixed(2)),
+    };
+
+    // Verify index usage via explain()
+    const statusExplain = await Ticket.find({
+      status: STATUSES.IN_PROGRESS,
+      assignee: TECHNICIANS[0].name,
+    })
+      .limit(20)
+      .explain('executionStats');
+
+    return {
+      stats,
+      winningStage:
+        statusExplain.queryPlanner &&
+        statusExplain.queryPlanner.winningPlan &&
+        JSON.stringify(statusExplain.queryPlanner.winningPlan),
+    };
+  } finally {
+    if (benchmarkUserId) {
+      await User.deleteOne({ _id: benchmarkUserId }).catch(() => {});
+    }
+    await new Promise((resolve) => server.close(resolve));
+    await sessionStore.close().catch(() => {});
   }
-
-  durations.sort((a, b) => a - b);
-  const stats = {
-    requests: durations.length,
-    minMs: Number(durations[0].toFixed(2)),
-    p50Ms: Number(percentile(durations, 50).toFixed(2)),
-    p95Ms: Number(percentile(durations, 95).toFixed(2)),
-    maxMs: Number(durations[durations.length - 1].toFixed(2)),
-  };
-
-  // Verify index usage via explain()
-  const statusExplain = await Ticket.find({
-    status: STATUSES.IN_PROGRESS,
-    assignee: TECHNICIANS[0].name,
-  })
-    .limit(20)
-    .explain('executionStats');
-
-  await new Promise((resolve) => server.close(resolve));
-  return {
-    stats,
-    winningStage:
-      statusExplain.queryPlanner &&
-      statusExplain.queryPlanner.winningPlan &&
-      JSON.stringify(statusExplain.queryPlanner.winningPlan),
-  };
 }
 
 async function main() {
@@ -194,22 +265,24 @@ async function main() {
   const useMemory = process.argv.includes('--memory');
   const shouldBenchmark = process.argv.includes('--benchmark');
   let memoryServer = null;
+  let activeMongoUri = env.MONGO_URI;
 
   try {
     if (useMemory) {
       const { MongoMemoryServer } = require('mongodb-memory-server');
       memoryServer = await MongoMemoryServer.create();
-      await mongoose.connect(memoryServer.getUri());
+      activeMongoUri = memoryServer.getUri();
+      await mongoose.connect(activeMongoUri);
     } else {
-      await connectDB(env.MONGO_URI);
+      await connectDB(activeMongoUri);
     }
 
-    await Ticket.init();
+    await Promise.all([Ticket.init(), User.init()]);
     const inserted = await seedLoadTickets(count);
     console.log(`[LoadSeed] Inserted ${inserted} tickets.`);
 
     if (shouldBenchmark) {
-      const { stats, winningStage } = await runBenchmark();
+      const { stats, winningStage } = await runBenchmark(activeMongoUri);
       console.log('[LoadSeed] GET /api/tickets latency stats (ms):', stats);
       console.log('[LoadSeed] Indexed query plan:', winningStage);
       if (stats.p95Ms >= 300) {

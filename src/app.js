@@ -4,6 +4,8 @@ const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const morgan = require('morgan');
+const session = require('express-session');
+const { MongoStore } = require('connect-mongo');
 
 const env = require('./config/env');
 const { getDBState } = require('./config/db');
@@ -17,157 +19,260 @@ const {
   UNASSIGNED_FILTER,
   TRANSFER_NOTE,
   FIELD_LIMITS,
+  PASSWORD_POLICY,
+  SESSION,
   ERROR_CODES,
   HTTP_STATUS,
   ROLES,
   TECHNICIANS,
 } = require('./config/constants');
-const apiRoutes = require('./routes');
+const { createApiRouter } = require('./routes');
+const authService = require('./services/authService');
 const requestIdMiddleware = require('./middleware/requestId');
+const { attachCsrfToken } = require('./middleware/csrf');
+const {
+  requirePageAuth,
+  redirectIfAuthenticated,
+  getSafeRedirectPath,
+  applyNoCacheHeaders,
+} = require('./middleware/identity');
 const {
   buildErrorResponse,
   notFoundHandler,
   errorHandler,
 } = require('./middleware/errorHandler');
 
-const app = express();
+/**
+ * Creates a configured Express application instance.
+ * Accepts optional sessionStore / authRateLimitMax overrides for isolated tests.
+ * @param {object} [options]
+ * @param {import('express-session').Store} [options.sessionStore]
+ * @param {number} [options.authRateLimitMax]
+ * @returns {import('express').Express}
+ */
+function createApp({ sessionStore, authRateLimitMax } = {}) {
+  const app = express();
 
-app.use(requestIdMiddleware);
+  if (env.IS_PRODUCTION) {
+    app.set('trust proxy', 1);
+  }
 
-// Security headers (configured for self-hosted CSS/JS assets)
-app.use(
-  helmet({
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
-        styleSrc: ["'self'"],
-        imgSrc: ["'self'", 'data:'],
-        connectSrc: ["'self'"],
-        fontSrc: ["'self'"],
-        objectSrc: ["'none'"],
-        upgradeInsecureRequests: null,
+  app.use(requestIdMiddleware);
+
+  // Security headers (configured for self-hosted CSS/JS assets)
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'"],
+          imgSrc: ["'self'", 'data:'],
+          connectSrc: ["'self'"],
+          fontSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          upgradeInsecureRequests: null,
+        },
       },
+    })
+  );
+
+  // Same-origin CORS by default; optionally allow origins from CORS_ORIGIN
+  const allowedOrigins = env.CORS_ORIGIN
+    ? env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean)
+    : [];
+
+  app.use(
+    cors({
+      origin: allowedOrigins.length > 0 ? allowedOrigins : false,
+      credentials: allowedOrigins.length > 0,
+    })
+  );
+
+  // Body parsing with strict payload size limits
+  app.use(express.json({ limit: '100kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
+  // HTTP request logging (suppressed in test runs)
+  if (!env.IS_TEST) {
+    app.use(morgan(env.IS_PRODUCTION ? 'combined' : 'dev'));
+  }
+
+  // Static assets & EJS view engine
+  app.use(express.static(path.join(__dirname, 'public')));
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(__dirname, 'views'));
+
+  // Ops health check route (stateless; excluded from sessions & 8 domain endpoints)
+  app.get('/health', (_req, res) => {
+    const db = getDBState();
+    res.status(HTTP_STATUS.OK).json({
+      status: 'ok',
+      service: 'it-helpdesk-ticketing',
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      db,
+    });
+  });
+
+  // Server-side session store (MongoStore in dev/prod; MemoryStore or explicit store in test)
+  const resolvedStore =
+    sessionStore ||
+    (env.IS_TEST
+      ? new session.MemoryStore()
+      : MongoStore.create({
+          mongoUrl: env.MONGO_URI,
+          collectionName: SESSION.COLLECTION_NAME,
+          ttl: SESSION.TTL_SECONDS,
+          stringify: true,
+        }));
+
+  app.use(
+    session({
+      name: SESSION.COOKIE_NAME,
+      secret: env.SESSION_SECRET,
+      store: resolvedStore,
+      resave: false,
+      saveUninitialized: false,
+      rolling: false,
+      cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: env.IS_PRODUCTION,
+      },
+    })
+  );
+
+  app.use(attachCsrfToken);
+
+  // Rate limiting on /api routes
+  const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 300,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res, _next, options) => {
+      res
+        .status(options.statusCode)
+        .json(
+          buildErrorResponse(
+            ERROR_CODES.RATE_LIMITED,
+            'Too many API requests, please try again later.'
+          )
+        );
     },
-  })
-);
+  });
 
-// Same-origin CORS by default; optionally allow origins from CORS_ORIGIN
-const allowedOrigins = env.CORS_ORIGIN
-  ? env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean)
-  : [];
+  app.use('/api', apiLimiter);
 
-app.use(
-  cors({
-    origin: allowedOrigins.length > 0 ? allowedOrigins : false,
-  })
-);
+  // Public Auth EJS Pages
+  app.get('/login', redirectIfAuthenticated, (req, res) => {
+    const nextUrl = getSafeRedirectPath(req.query && req.query.next, '');
+    res.render('login', {
+      pageTitle: 'Sign In',
+      nextUrl,
+      passwordMin: PASSWORD_POLICY.MIN_LENGTH,
+    });
+  });
 
-// Body parsing with strict payload size limits
-app.use(express.json({ limit: '100kb' }));
-app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+  app.get('/register', redirectIfAuthenticated, (_req, res) => {
+    res.render('register', {
+      pageTitle: 'Create Employee Account',
+      fieldLimits: FIELD_LIMITS,
+      passwordPolicy: PASSWORD_POLICY,
+    });
+  });
 
-// HTTP request logging (suppressed in test runs)
-if (!env.IS_TEST) {
-  app.use(morgan(env.IS_PRODUCTION ? 'combined' : 'dev'));
+  app.get('/activate', async (req, res) => {
+    applyNoCacheHeaders(res);
+    const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    let invitedUser = null;
+    let inviteError = null;
+
+    if (!token) {
+      inviteError = 'An invitation token is required to activate a technician or manager account.';
+    } else {
+      try {
+        invitedUser = await authService.inspectInviteToken(token);
+      } catch (err) {
+        inviteError = err.message || 'This invitation link is invalid or has expired.';
+      }
+    }
+
+    res.render('activate', {
+      pageTitle: 'Activate Account',
+      token,
+      invitedUser,
+      inviteError,
+      passwordPolicy: PASSWORD_POLICY,
+    });
+  });
+
+  // Protected Application EJS Pages
+  function renderTicketsPage(req, res) {
+    res.render('tickets', {
+      pageTitle: 'Ticket Queue',
+      activeNav: 'tickets',
+      roles: ROLES,
+      technicians: TECHNICIANS,
+      statuses: STATUS_LIST,
+      sortOptions: SORT_OPTIONS,
+      unassignedFilter: UNASSIGNED_FILTER,
+      ageingThresholdDays: env.AGEING_THRESHOLD_DAYS,
+    });
+  }
+
+  app.get('/', requirePageAuth, renderTicketsPage);
+  app.get('/tickets', requirePageAuth, renderTicketsPage);
+
+  app.get('/raise', requirePageAuth, (_req, res) => {
+    res.render('raise', {
+      pageTitle: 'Raise Ticket',
+      activeNav: 'raise',
+      roles: ROLES,
+      technicians: TECHNICIANS,
+      categories: CATEGORIES,
+      urgencyLevels: URGENCY_LEVELS,
+      fieldLimits: FIELD_LIMITS,
+    });
+  });
+
+  app.get('/dashboard', requirePageAuth, (_req, res) => {
+    res.render('dashboard', {
+      pageTitle: 'Manager Dashboard',
+      activeNav: 'dashboard',
+      roles: ROLES,
+      technicians: TECHNICIANS,
+      ageingThresholdDays: env.AGEING_THRESHOLD_DAYS,
+      timezone: env.TIMEZONE,
+    });
+  });
+
+  app.get('/tickets/:id', requirePageAuth, (req, res) => {
+    res.render('ticketDetail', {
+      pageTitle: 'Ticket Detail',
+      activeNav: 'tickets',
+      ticketId: req.params.id,
+      roles: ROLES,
+      technicians: TECHNICIANS,
+      statuses: STATUSES,
+      priorityLevels: PRIORITY_LEVELS,
+      transferNote: TRANSFER_NOTE,
+      fieldLimits: FIELD_LIMITS,
+    });
+  });
+
+  // Mount API routes
+  app.use('/api', createApiRouter({ authRateLimitMax }));
+
+  // 404 & centralised error handler
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
 }
 
-// Static assets & EJS view engine
-app.use(express.static(path.join(__dirname, 'public')));
-app.set('view engine', 'ejs');
-app.set('views', path.join(__dirname, 'views'));
-
-// Rate limiting on /api routes
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 300,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  handler: (req, res, _next, options) => {
-    res
-      .status(options.statusCode)
-      .json(
-        buildErrorResponse(
-          ERROR_CODES.RATE_LIMITED,
-          'Too many API requests, please try again later.'
-        )
-      );
-  },
-});
-
-app.use('/api', apiLimiter);
-
-// Ops health check route (excluded from the 8 domain API endpoints)
-app.get('/health', (req, res) => {
-  const db = getDBState();
-  res.status(HTTP_STATUS.OK).json({
-    status: 'ok',
-    service: 'it-helpdesk-ticketing',
-    timestamp: new Date().toISOString(),
-    uptimeSeconds: Math.floor(process.uptime()),
-    db,
-  });
-});
-
-function renderTicketsPage(req, res) {
-  res.render('tickets', {
-    pageTitle: 'Ticket Queue',
-    activeNav: 'tickets',
-    roles: ROLES,
-    technicians: TECHNICIANS,
-    statuses: STATUS_LIST,
-    sortOptions: SORT_OPTIONS,
-    unassignedFilter: UNASSIGNED_FILTER,
-    ageingThresholdDays: env.AGEING_THRESHOLD_DAYS,
-  });
-}
-
-// Primary EJS pages
-app.get('/', renderTicketsPage);
-app.get('/tickets', renderTicketsPage);
-
-app.get('/raise', (req, res) => {
-  res.render('raise', {
-    pageTitle: 'Raise Ticket',
-    activeNav: 'raise',
-    roles: ROLES,
-    technicians: TECHNICIANS,
-    categories: CATEGORIES,
-    urgencyLevels: URGENCY_LEVELS,
-    fieldLimits: FIELD_LIMITS,
-  });
-});
-
-app.get('/dashboard', (req, res) => {
-  res.render('dashboard', {
-    pageTitle: 'Manager Dashboard',
-    activeNav: 'dashboard',
-    roles: ROLES,
-    technicians: TECHNICIANS,
-    ageingThresholdDays: env.AGEING_THRESHOLD_DAYS,
-    timezone: env.TIMEZONE,
-  });
-});
-
-app.get('/tickets/:id', (req, res) => {
-  res.render('ticketDetail', {
-    pageTitle: 'Ticket Detail',
-    activeNav: 'tickets',
-    ticketId: req.params.id,
-    roles: ROLES,
-    technicians: TECHNICIANS,
-    statuses: STATUSES,
-    priorityLevels: PRIORITY_LEVELS,
-    transferNote: TRANSFER_NOTE,
-    fieldLimits: FIELD_LIMITS,
-  });
-});
-
-// Mount API routes
-app.use('/api', apiRoutes);
-
-// 404 & centralised error handler
-app.use(notFoundHandler);
-app.use(errorHandler);
+const app = createApp();
+app.createApp = createApp;
 
 module.exports = app;

@@ -75,18 +75,21 @@ const ROLE_LIST = Object.freeze(Object.values(ROLES));
 const TECHNICIANS = Object.freeze([
   Object.freeze({
     name: 'Alex Rivera',
+    email: 'alex.rivera@company.com',
     roleTitle: 'IT Lead & Manager',
     specialty: 'Infrastructure & Access',
     isManager: true,
   }),
   Object.freeze({
     name: 'Priya Nair',
+    email: 'priya.nair@company.com',
     roleTitle: 'Systems Engineer',
     specialty: 'Software & Email/Accounts',
     isManager: false,
   }),
   Object.freeze({
     name: 'Marcus Chen',
+    email: 'marcus.chen@company.com',
     roleTitle: 'Support Specialist',
     specialty: 'Hardware, Network & Printers',
     isManager: false,
@@ -121,6 +124,28 @@ const FIELD_LIMITS = Object.freeze({
   COMMENT_MIN: 1,
   COMMENT_MAX: 1000,
   USER_NAME_MAX: 80,
+  EMAIL_MAX: 160,
+});
+
+const PASSWORD_POLICY = Object.freeze({
+  MIN_LENGTH: 8,
+  MAX_LENGTH: 128,
+});
+
+const USER_STATUSES = Object.freeze({
+  ACTIVE: 'active',
+  PENDING_ACTIVATION: 'pending_activation',
+  DISABLED: 'disabled',
+});
+
+const USER_STATUS_LIST = Object.freeze(Object.values(USER_STATUSES));
+
+const SESSION = Object.freeze({
+  COOKIE_NAME: 'it_helpdesk.sid',
+  COLLECTION_NAME: 'sessions',
+  TTL_SECONDS: 14 * 24 * 60 * 60,
+  REMEMBER_ME_MAX_AGE_MS: 14 * 24 * 60 * 60 * 1000,
+  INVITE_TTL_MS: 48 * 60 * 60 * 1000,
 });
 
 const TICKET_NUMBER = Object.freeze({
@@ -130,11 +155,6 @@ const TICKET_NUMBER = Object.freeze({
 });
 
 const UNASSIGNED_FILTER = 'unassigned';
-
-const HEADERS = Object.freeze({
-  USER_NAME: 'x-user-name',
-  USER_ROLE: 'x-user-role',
-});
 
 const HTTP_STATUS = Object.freeze({
   OK: 200,
@@ -154,6 +174,7 @@ const ERROR_CODES = Object.freeze({
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   UNAUTHORIZED: 'UNAUTHORIZED',
   FORBIDDEN: 'FORBIDDEN',
+  CSRF_INVALID: 'CSRF_INVALID',
   NOT_FOUND: 'NOT_FOUND',
   CONFLICT: 'CONFLICT',
   INVALID_TRANSITION: 'INVALID_STATUS_TRANSITION',
@@ -184,9 +205,12 @@ module.exports = {
   SORT_OPTION_LIST,
   TRANSFER_NOTE,
   FIELD_LIMITS,
+  PASSWORD_POLICY,
+  USER_STATUSES,
+  USER_STATUS_LIST,
+  SESSION,
   TICKET_NUMBER,
   UNASSIGNED_FILTER,
-  HEADERS,
   HTTP_STATUS,
   ERROR_CODES,
 };

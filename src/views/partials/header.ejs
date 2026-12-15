@@ -3,10 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>" />
     <title><%= pageTitle ? `${pageTitle} | IT Helpdesk` : 'IT Helpdesk Ticketing' %></title>
     <link rel="stylesheet" href="/css/styles.css" />
   </head>
-  <body>
+  <body
+    data-auth-id="<%= currentUser ? currentUser.id : '' %>"
+    data-auth-name="<%= currentUser ? currentUser.name : '' %>"
+    data-auth-email="<%= currentUser ? currentUser.email : '' %>"
+    data-auth-role="<%= currentUser ? currentUser.role : '' %>"
+    data-auth-manager="<%= currentUser && currentUser.isManager ? 'true' : 'false' %>"
+  >
     <a href="#mainContent" class="skip-link">Skip to main content</a>
     <div id="sidebarBackdrop" class="sidebar-backdrop is-hidden" aria-hidden="true"></div>
     <div class="app-shell">
@@ -38,7 +45,7 @@
           </a>
           <a
             href="/dashboard"
-            class="nav-link <%= activeNav === 'dashboard' ? 'is-active' : '' %>"
+            class="nav-link <%= activeNav === 'dashboard' ? 'is-active' : '' %> <%= (!currentUser || !currentUser.isManager) ? 'is-hidden' : '' %>"
             id="nav-dashboard"
             <%= activeNav === 'dashboard' ? 'aria-current="page"' : '' %>
           >
@@ -73,41 +80,61 @@
           </div>
 
           <div class="topbar-right">
-            <div class="identity-switcher" aria-label="Active workspace identity">
-              <label class="identity-field" for="signInAsSelect">
-                <span class="field-caption">Sign in as</span>
-                <select id="signInAsSelect" class="select-compact">
-                  <option value="employee">Employee (Enter Name)</option>
-                  <optgroup label="IT Technicians">
-                    <% if (typeof technicians !== 'undefined' && Array.isArray(technicians)) { %>
-                      <% technicians.forEach(function(tech) { %>
-                        <option
-                          value="tech:<%= tech.name %>"
-                          data-role="technician"
-                          data-name="<%= tech.name %>"
-                          data-manager="<%= tech.isManager ? 'true' : 'false' %>"
-                        >
-                          <%= tech.name %><%= tech.isManager ? ' (Manager)' : '' %>
-                        </option>
-                      <% }); %>
-                    <% } %>
-                  </optgroup>
-                </select>
-              </label>
+            <% if (typeof currentUser !== 'undefined' && currentUser) { %>
+              <%
+                const roleLabel = currentUser.isManager
+                  ? 'Manager'
+                  : currentUser.role === 'technician'
+                    ? 'Technician'
+                    : 'Employee';
+                const initials = currentUser.name
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((p) => p[0].toUpperCase())
+                  .join('');
+              %>
+              <div class="user-profile-wrap">
+                <button
+                  type="button"
+                  id="profileMenuBtn"
+                  class="profile-trigger"
+                  aria-haspopup="true"
+                  aria-expanded="false"
+                  aria-controls="profileMenuDropdown"
+                >
+                  <span class="profile-avatar" aria-hidden="true"><%= initials || 'U' %></span>
+                  <span class="profile-info">
+                    <span class="profile-name"><%= currentUser.name %></span>
+                    <span class="profile-role"><%= roleLabel %></span>
+                  </span>
+                  <span class="profile-caret" aria-hidden="true">&#9662;</span>
+                </button>
 
-              <label class="identity-field" id="employeeNameWrapper" for="identityNameInput">
-                <span class="field-caption">Name</span>
-                <input
-                  id="identityNameInput"
-                  type="text"
-                  class="input-compact"
-                  placeholder="Your name (e.g. Jordan Lee)"
-                  maxlength="80"
-                />
-              </label>
-
-              <span class="role-badge" id="identityBadge">Employee</span>
-            </div>
+                <div
+                  id="profileMenuDropdown"
+                  class="profile-dropdown is-hidden"
+                  role="menu"
+                  aria-label="User account menu"
+                >
+                  <div class="profile-dropdown-header">
+                    <div class="profile-dropdown-name"><%= currentUser.name %></div>
+                    <div class="profile-dropdown-email"><%= currentUser.email %></div>
+                    <span class="role-badge"><%= roleLabel %></span>
+                  </div>
+                  <div class="profile-dropdown-actions">
+                    <button
+                      type="button"
+                      id="logoutBtn"
+                      class="profile-logout-btn"
+                      role="menuitem"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                </div>
+              </div>
+            <% } %>
           </div>
         </header>
 

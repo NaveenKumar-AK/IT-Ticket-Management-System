@@ -1,17 +1,17 @@
 const mongoose = require('mongoose');
-const request = require('supertest');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
 process.env.NODE_ENV = 'test';
 
 const app = require('../src/app');
 const Ticket = require('../src/models/Ticket');
+const User = require('../src/models/User');
+const { createEmployeeAgent } = require('./helpers/authHelper');
 const {
   ROLES,
   STATUSES,
   HISTORY_TYPES,
   TECHNICIAN_NAMES,
-  HEADERS,
   HTTP_STATUS,
   ERROR_CODES,
 } = require('../src/config/constants');
@@ -23,11 +23,11 @@ jest.setTimeout(60000);
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
-  await Ticket.init();
+  await Promise.all([Ticket.init(), User.init()]);
 });
 
 afterEach(async () => {
-  await Ticket.deleteMany({});
+  await Promise.all([Ticket.deleteMany({}), User.deleteMany({})]);
 });
 
 afterAll(async () => {
@@ -38,11 +38,6 @@ afterAll(async () => {
 });
 
 describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
-  const employeeHeaders = {
-    [HEADERS.USER_NAME]: 'Jordan Lee',
-    [HEADERS.USER_ROLE]: ROLES.EMPLOYEE,
-  };
-
   async function seedReadFixtures() {
     const now = Date.now();
     const day = 24 * 60 * 60 * 1000;
@@ -140,8 +135,9 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
     );
   }
 
-  it('renders /tickets EJS page cleanly with My tickets toggle and legacy Unassigned filter', async () => {
-    const res = await request(app).get('/tickets');
+  it('renders /tickets EJS page cleanly when authenticated with My tickets toggle and legacy Unassigned filter', async () => {
+    const { agent } = await createEmployeeAgent(app);
+    const res = await agent.get('/tickets');
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.headers['content-type']).toMatch(/text\/html/);
     expect(res.text).toContain('ticketsTableBody');
@@ -154,8 +150,9 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
 
   it('sorts open tickets oldest-first then resolved by most recent and computes age and transfer flags', async () => {
     await seedReadFixtures();
+    const { agent } = await createEmployeeAgent(app);
 
-    const res = await request(app).get('/api/tickets').set(employeeHeaders);
+    const res = await agent.get('/api/tickets');
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.body.total).toBe(5);
     expect(res.body.page).toBe(1);
@@ -163,8 +160,6 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
     expect(res.body.totalPages).toBe(1);
 
     const orderedNumbers = res.body.items.map((item) => item.ticketNumber);
-    // Open oldest-first: IT-0001 (12d), IT-0002 (4d), IT-0003 (1d)
-    // Resolved most-recent-first: IT-0004 (resolved 1d ago), IT-0005 (resolved 5d ago)
     expect(orderedNumbers).toEqual(['IT-0001', 'IT-0002', 'IT-0003', 'IT-0004', 'IT-0005']);
 
     const [first, second, third, fourth] = res.body.items;
@@ -181,60 +176,51 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
 
   it('filters by status, technician, and literal "unassigned"', async () => {
     await seedReadFixtures();
+    const { agent } = await createEmployeeAgent(app);
 
-    const statusRes = await request(app)
-      .get('/api/tickets?status=Reopened')
-      .set(employeeHeaders);
+    const statusRes = await agent.get('/api/tickets?status=Reopened');
     expect(statusRes.status).toBe(HTTP_STATUS.OK);
     expect(statusRes.body.items.map((i) => i.ticketNumber)).toEqual(['IT-0003']);
 
-    const techRes = await request(app)
-      .get(`/api/tickets?assignee=${encodeURIComponent(TECHNICIAN_NAMES[0])}`)
-      .set(employeeHeaders);
+    const techRes = await agent.get(`/api/tickets?assignee=${encodeURIComponent(TECHNICIAN_NAMES[0])}`);
     expect(techRes.status).toBe(HTTP_STATUS.OK);
     expect(techRes.body.items.map((i) => i.ticketNumber)).toEqual(['IT-0001', 'IT-0005']);
 
-    const unassignedRes = await request(app)
-      .get('/api/tickets?assignee=unassigned')
-      .set(employeeHeaders);
+    const unassignedRes = await agent.get('/api/tickets?assignee=unassigned');
     expect(unassignedRes.status).toBe(HTTP_STATUS.OK);
     expect(unassignedRes.body.items.map((i) => i.ticketNumber)).toEqual(['IT-0002']);
   });
 
   it('supports case-insensitive partial search on title and requesterName with safe regex escaping', async () => {
     await seedReadFixtures();
+    const { agent } = await createEmployeeAgent(app);
 
-    const byTitlePartial = await request(app)
-      .get('/api/tickets?q=flicker')
-      .set(employeeHeaders);
+    const byTitlePartial = await agent.get('/api/tickets?q=flicker');
     expect(byTitlePartial.status).toBe(HTTP_STATUS.OK);
     expect(byTitlePartial.body.items.map((i) => i.ticketNumber)).toEqual(['IT-0002']);
 
-    const byRequesterPartial = await request(app)
-      .get('/api/tickets?q=verma')
-      .set(employeeHeaders);
+    const byRequesterPartial = await agent.get('/api/tickets?q=verma');
     expect(byRequesterPartial.status).toBe(HTTP_STATUS.OK);
     expect(byRequesterPartial.body.items.map((i) => i.ticketNumber)).toEqual(['IT-0001', 'IT-0003']);
 
-    const withRegexChars = await request(app)
-      .get(`/api/tickets?q=${encodeURIComponent('C++')}`)
-      .set(employeeHeaders);
+    const withRegexChars = await agent.get(`/api/tickets?q=${encodeURIComponent('C++')}`);
     expect(withRegexChars.status).toBe(HTTP_STATUS.OK);
     expect(withRegexChars.body.items.map((i) => i.ticketNumber)).toEqual(['IT-0001']);
   });
 
   it('combines status, assignee, and q filters with AND logic', async () => {
     await seedReadFixtures();
+    const { agent } = await createEmployeeAgent(app);
 
-    const combinedRes = await request(app)
-      .get(`/api/tickets?status=In%20Progress&assignee=${encodeURIComponent(TECHNICIAN_NAMES[0])}&q=alice`)
-      .set(employeeHeaders);
+    const combinedRes = await agent.get(
+      `/api/tickets?status=In%20Progress&assignee=${encodeURIComponent(TECHNICIAN_NAMES[0])}&q=alice`
+    );
     expect(combinedRes.status).toBe(HTTP_STATUS.OK);
     expect(combinedRes.body.items.map((i) => i.ticketNumber)).toEqual(['IT-0001']);
 
-    const emptyCombined = await request(app)
-      .get(`/api/tickets?status=Resolved&assignee=${encodeURIComponent(TECHNICIAN_NAMES[0])}&q=alice`)
-      .set(employeeHeaders);
+    const emptyCombined = await agent.get(
+      `/api/tickets?status=Resolved&assignee=${encodeURIComponent(TECHNICIAN_NAMES[0])}&q=alice`
+    );
     expect(emptyCombined.status).toBe(HTTP_STATUS.OK);
     expect(emptyCombined.body.items).toEqual([]);
     expect(emptyCombined.body.total).toBe(0);
@@ -243,53 +229,49 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
 
   it('handles pagination boundaries and rejects invalid query params', async () => {
     await seedReadFixtures();
+    const { agent } = await createEmployeeAgent(app);
 
-    const page1 = await request(app).get('/api/tickets?page=1&limit=2').set(employeeHeaders);
+    const page1 = await agent.get('/api/tickets?page=1&limit=2');
     expect(page1.status).toBe(HTTP_STATUS.OK);
     expect(page1.body.items).toHaveLength(2);
     expect(page1.body.total).toBe(5);
     expect(page1.body.totalPages).toBe(3);
 
-    const page3 = await request(app).get('/api/tickets?page=3&limit=2').set(employeeHeaders);
+    const page3 = await agent.get('/api/tickets?page=3&limit=2');
     expect(page3.status).toBe(HTTP_STATUS.OK);
     expect(page3.body.items).toHaveLength(1);
     expect(page3.body.items[0].ticketNumber).toBe('IT-0005');
 
-    const pastEnd = await request(app).get('/api/tickets?page=4&limit=2').set(employeeHeaders);
+    const pastEnd = await agent.get('/api/tickets?page=4&limit=2');
     expect(pastEnd.status).toBe(HTTP_STATUS.OK);
     expect(pastEnd.body.items).toEqual([]);
 
-    const badStatus = await request(app).get('/api/tickets?status=Closed').set(employeeHeaders);
+    const badStatus = await agent.get('/api/tickets?status=Closed');
     expect(badStatus.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(badStatus.body.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
 
-    const badLimit = await request(app).get('/api/tickets?limit=500').set(employeeHeaders);
+    const badLimit = await agent.get('/api/tickets?limit=500');
     expect(badLimit.status).toBe(HTTP_STATUS.BAD_REQUEST);
   });
 
   it('fetches full ticket details on GET /api/tickets/:id and validates ObjectId / 404', async () => {
     const docs = await seedReadFixtures();
     const target = docs[4];
+    const { agent } = await createEmployeeAgent(app);
 
-    const detailRes = await request(app)
-      .get(`/api/tickets/${target._id}`)
-      .set(employeeHeaders);
+    const detailRes = await agent.get(`/api/tickets/${target._id}`);
     expect(detailRes.status).toBe(HTTP_STATUS.OK);
     expect(detailRes.body.ticket.ticketNumber).toBe('IT-0005');
     expect(detailRes.body.ticket.comments).toHaveLength(1);
     expect(detailRes.body.ticket.history).toHaveLength(1);
     expect(detailRes.body.ticket.ageLabel).toBe('resolved in 5 days');
 
-    const badIdRes = await request(app)
-      .get('/api/tickets/not-a-valid-objectid')
-      .set(employeeHeaders);
+    const badIdRes = await agent.get('/api/tickets/not-a-valid-objectid');
     expect(badIdRes.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(badIdRes.body.error.code).toBe(ERROR_CODES.BAD_REQUEST);
 
     const missingId = new mongoose.Types.ObjectId();
-    const missingRes = await request(app)
-      .get(`/api/tickets/${missingId}`)
-      .set(employeeHeaders);
+    const missingRes = await agent.get(`/api/tickets/${missingId}`);
     expect(missingRes.status).toBe(HTTP_STATUS.NOT_FOUND);
     expect(missingRes.body.error.code).toBe(ERROR_CODES.NOT_FOUND);
   });

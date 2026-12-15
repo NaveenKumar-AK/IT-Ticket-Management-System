@@ -1,8 +1,13 @@
 const express = require('express');
+const session = require('express-session');
+const mongoose = require('mongoose');
 const request = require('supertest');
+const { MongoMemoryServer } = require('mongodb-memory-server');
 
 process.env.NODE_ENV = 'test';
 
+const User = require('../src/models/User');
+const authService = require('../src/services/authService');
 const identityMiddleware = require('../src/middleware/identity');
 const authorize = require('../src/middleware/authorize');
 const { notFoundHandler, errorHandler } = require('../src/middleware/errorHandler');
@@ -10,17 +15,52 @@ const { ACTIONS, PERMISSIONS, hasPermission } = require('../src/config/permissio
 const {
   ROLES,
   TECHNICIANS,
+  USER_STATUSES,
   ERROR_CODES,
   HTTP_STATUS,
-  HEADERS,
 } = require('../src/config/constants');
 
 const MANAGER_TECH = TECHNICIANS.find((t) => t.isManager);
 const REGULAR_TECH = TECHNICIANS.find((t) => !t.isManager);
 
+let mongoServer;
+
+jest.setTimeout(60000);
+
+beforeAll(async () => {
+  mongoServer = await MongoMemoryServer.create();
+  await mongoose.connect(mongoServer.getUri());
+  await User.init();
+});
+
+afterEach(async () => {
+  await User.deleteMany({});
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (mongoServer) {
+    await mongoServer.stop();
+  }
+});
+
 function buildProtectedTestApp() {
   const app = express();
   app.use(express.json());
+  app.use(
+    session({
+      secret: 'test-session-secret',
+      resave: false,
+      saveUninitialized: false,
+    })
+  );
+
+  // Test-only helper endpoint to attach a session userId without headers
+  app.post('/_test-session', (req, res) => {
+    req.session.userId = req.body.userId;
+    req.session.save(() => res.json({ ok: true }));
+  });
+
   app.use(identityMiddleware);
 
   app.get('/whoami', (req, res) => {
@@ -56,7 +96,7 @@ function buildProtectedTestApp() {
   return app;
 }
 
-describe('Module 3 / CR-01 — Role & Identity Layer', () => {
+describe('Module 3 / Auth Upgrade — Role & Session Identity Layer', () => {
   const app = buildProtectedTestApp();
 
   describe('permissions matrix', () => {
@@ -83,133 +123,122 @@ describe('Module 3 / CR-01 — Role & Identity Layer', () => {
     });
   });
 
-  describe('identityMiddleware', () => {
-    it('attaches employee identity when valid employee headers are provided', async () => {
-      const res = await request(app)
-        .get('/whoami')
-        .set(HEADERS.USER_NAME, 'Jordan Lee')
-        .set(HEADERS.USER_ROLE, ROLES.EMPLOYEE);
-
-      expect(res.status).toBe(HTTP_STATUS.OK);
-      expect(res.body.user).toEqual({
+  describe('identityMiddleware (session-backed)', () => {
+    it('populates req.user from verified server-side session for employee, technician, and manager', async () => {
+      const emp = await authService.registerEmployee({
         name: 'Jordan Lee',
+        email: 'jordan@company.com',
+        password: 'Password123!',
+      });
+
+      const empAgent = request.agent(app);
+      await empAgent.post('/_test-session').send({ userId: emp.id });
+      const empRes = await empAgent.get('/whoami');
+
+      expect(empRes.status).toBe(HTTP_STATUS.OK);
+      expect(empRes.body.user).toEqual({
+        id: emp.id,
+        name: 'Jordan Lee',
+        email: 'jordan@company.com',
         role: ROLES.EMPLOYEE,
         isManager: false,
       });
-    });
 
-    it('attaches technician identity with isManager flag from seeded roster', async () => {
-      const regularRes = await request(app)
-        .get('/whoami')
-        .set(HEADERS.USER_NAME, REGULAR_TECH.name)
-        .set(HEADERS.USER_ROLE, ROLES.TECHNICIAN);
-
-      expect(regularRes.status).toBe(HTTP_STATUS.OK);
-      expect(regularRes.body.user).toEqual({
-        name: REGULAR_TECH.name,
-        role: ROLES.TECHNICIAN,
-        isManager: false,
+      const mgrInvite = await authService.provisionPrivilegedInvite({
+        name: MANAGER_TECH.name,
+        email: MANAGER_TECH.email,
+        isManager: true,
+      });
+      const mgr = await authService.activateInvitedAccount({
+        token: mgrInvite.inviteToken,
+        password: 'Password123!',
       });
 
-      const managerRes = await request(app)
-        .get('/whoami')
-        .set(HEADERS.USER_NAME, MANAGER_TECH.name)
-        .set(HEADERS.USER_ROLE, ROLES.TECHNICIAN);
+      const mgrAgent = request.agent(app);
+      await mgrAgent.post('/_test-session').send({ userId: mgr.id });
+      const mgrRes = await mgrAgent.get('/whoami');
 
-      expect(managerRes.status).toBe(HTTP_STATUS.OK);
-      expect(managerRes.body.user).toEqual({
+      expect(mgrRes.status).toBe(HTTP_STATUS.OK);
+      expect(mgrRes.body.user).toEqual({
+        id: mgr.id,
         name: MANAGER_TECH.name,
+        email: MANAGER_TECH.email,
         role: ROLES.TECHNICIAN,
         isManager: true,
       });
     });
 
-    it('returns 401 standard JSON when headers are missing or blank', async () => {
-      const missingRes = await request(app).get('/whoami');
-      expect(missingRes.status).toBe(HTTP_STATUS.UNAUTHORIZED);
-      expect(missingRes.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
-
-      const blankNameRes = await request(app)
-        .get('/whoami')
-        .set(HEADERS.USER_NAME, '   ')
-        .set(HEADERS.USER_ROLE, ROLES.EMPLOYEE);
-      expect(blankNameRes.status).toBe(HTTP_STATUS.UNAUTHORIZED);
-      expect(blankNameRes.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
-    });
-
-    it('returns 401 when role is invalid (including legacy "staff")', async () => {
-      const invalidRes = await request(app)
-        .get('/whoami')
-        .set(HEADERS.USER_NAME, 'Jordan Lee')
-        .set(HEADERS.USER_ROLE, 'admin');
-
-      expect(invalidRes.status).toBe(HTTP_STATUS.UNAUTHORIZED);
-      expect(invalidRes.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
-
-      const legacyRes = await request(app)
-        .get('/whoami')
-        .set(HEADERS.USER_NAME, 'Jordan Lee')
-        .set(HEADERS.USER_ROLE, 'staff');
-
-      expect(legacyRes.status).toBe(HTTP_STATUS.UNAUTHORIZED);
-      expect(legacyRes.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
-    });
-
-    it('returns 401 when a technician name is forged', async () => {
+    it('rejects missing session with 401 even if forged x-user-name/x-user-role headers are sent', async () => {
       const res = await request(app)
         .get('/whoami')
-        .set(HEADERS.USER_NAME, 'Imposter Tech')
-        .set(HEADERS.USER_ROLE, ROLES.TECHNICIAN);
+        .set('x-user-name', MANAGER_TECH.name)
+        .set('x-user-role', ROLES.TECHNICIAN);
 
       expect(res.status).toBe(HTTP_STATUS.UNAUTHORIZED);
       expect(res.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
-      expect(res.body.error.message).toMatch(/Unknown technician/i);
+    });
+
+    it('rejects disabled user sessions with 401', async () => {
+      const emp = await authService.registerEmployee({
+        name: 'Disabled User',
+        email: 'disabled@company.com',
+        password: 'Password123!',
+      });
+      await User.updateOne({ _id: emp.id }, { $set: { status: USER_STATUSES.DISABLED } });
+
+      const agent = request.agent(app);
+      await agent.post('/_test-session').send({ userId: emp.id });
+      const res = await agent.get('/whoami');
+
+      expect(res.status).toBe(HTTP_STATUS.UNAUTHORIZED);
+      expect(res.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
     });
   });
 
   describe('authorize middleware', () => {
-    it('returns 403 when an employee calls a technician-only route', async () => {
-      const res = await request(app)
-        .patch('/tech-only')
-        .set(HEADERS.USER_NAME, 'Jordan Lee')
-        .set(HEADERS.USER_ROLE, ROLES.EMPLOYEE);
-
-      expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
-      expect(res.body).toEqual({
-        error: {
-          code: ERROR_CODES.FORBIDDEN,
-          message: expect.stringMatching(/not permitted/i),
-          details: null,
-        },
+    it('returns 403 when an employee calls a technician-only route and when a non-manager calls managerOnly', async () => {
+      const emp = await authService.registerEmployee({
+        name: 'Jordan Lee',
+        email: 'jordan2@company.com',
+        password: 'Password123!',
       });
-    });
+      const empAgent = request.agent(app);
+      await empAgent.post('/_test-session').send({ userId: emp.id });
 
-    it('returns 403 when a non-manager technician calls a manager-only route', async () => {
-      const res = await request(app)
-        .get('/manager-only')
-        .set(HEADERS.USER_NAME, REGULAR_TECH.name)
-        .set(HEADERS.USER_ROLE, ROLES.TECHNICIAN);
+      const empRes = await empAgent.patch('/tech-only');
+      expect(empRes.status).toBe(HTTP_STATUS.FORBIDDEN);
+      expect(empRes.body.error.code).toBe(ERROR_CODES.FORBIDDEN);
 
-      expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
-      expect(res.body.error.code).toBe(ERROR_CODES.FORBIDDEN);
-      expect(res.body.error.message).toMatch(/Manager privileges/i);
-    });
+      const techInvite = await authService.provisionPrivilegedInvite({
+        name: REGULAR_TECH.name,
+        email: REGULAR_TECH.email,
+        isManager: false,
+      });
+      const tech = await authService.activateInvitedAccount({
+        token: techInvite.inviteToken,
+        password: 'Password123!',
+      });
+      const techAgent = request.agent(app);
+      await techAgent.post('/_test-session').send({ userId: tech.id });
 
-    it('allows manager technician through managerOnly and authorize.forAction routes', async () => {
-      const res1 = await request(app)
-        .get('/manager-only')
-        .set(HEADERS.USER_NAME, MANAGER_TECH.name)
-        .set(HEADERS.USER_ROLE, ROLES.TECHNICIAN);
+      const techMgrRes = await techAgent.get('/manager-only');
+      expect(techMgrRes.status).toBe(HTTP_STATUS.FORBIDDEN);
+      expect(techMgrRes.body.error.code).toBe(ERROR_CODES.FORBIDDEN);
 
-      expect(res1.status).toBe(HTTP_STATUS.OK);
-      expect(res1.body.manager).toBe(MANAGER_TECH.name);
+      const mgrInvite = await authService.provisionPrivilegedInvite({
+        name: MANAGER_TECH.name,
+        email: MANAGER_TECH.email,
+        isManager: true,
+      });
+      const mgr = await authService.activateInvitedAccount({
+        token: mgrInvite.inviteToken,
+        password: 'Password123!',
+      });
+      const mgrAgent = request.agent(app);
+      await mgrAgent.post('/_test-session').send({ userId: mgr.id });
 
-      const res2 = await request(app)
-        .get('/dashboard-action')
-        .set(HEADERS.USER_NAME, MANAGER_TECH.name)
-        .set(HEADERS.USER_ROLE, ROLES.TECHNICIAN);
-
-      expect(res2.status).toBe(HTTP_STATUS.OK);
+      const mgrOk = await mgrAgent.get('/dashboard-action');
+      expect(mgrOk.status).toBe(HTTP_STATUS.OK);
     });
 
     it('returns 401 if authorize runs without req.user', async () => {

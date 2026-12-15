@@ -60,6 +60,22 @@ function loadEnv(rawEnv = process.env) {
 
   const CORS_ORIGIN = rawEnv.CORS_ORIGIN ? rawEnv.CORS_ORIGIN.trim() : '';
 
+  const rawSessionSecret = rawEnv.SESSION_SECRET ? rawEnv.SESSION_SECRET.trim() : '';
+  if (NODE_ENV === 'production' && rawSessionSecret.length < 32) {
+    errors.push('SESSION_SECRET is required in production and must be at least 32 characters');
+  }
+  const SESSION_SECRET =
+    rawSessionSecret || 'dev-only-session-secret-change-in-production-32chars';
+
+  const rawAuthRateLimit =
+    rawEnv.AUTH_RATE_LIMIT_MAX !== undefined && rawEnv.AUTH_RATE_LIMIT_MAX !== ''
+      ? rawEnv.AUTH_RATE_LIMIT_MAX
+      : '20';
+  const AUTH_RATE_LIMIT_MAX = Number(rawAuthRateLimit);
+  if (!Number.isInteger(AUTH_RATE_LIMIT_MAX) || AUTH_RATE_LIMIT_MAX < 1) {
+    errors.push('AUTH_RATE_LIMIT_MAX must be a positive integer');
+  }
+
   if (errors.length > 0) {
     throw new Error(`Environment configuration validation failed:\n- ${errors.join('\n- ')}`);
   }
@@ -71,6 +87,8 @@ function loadEnv(rawEnv = process.env) {
     AGEING_THRESHOLD_DAYS,
     TIMEZONE,
     CORS_ORIGIN,
+    SESSION_SECRET,
+    AUTH_RATE_LIMIT_MAX,
     IS_PRODUCTION: NODE_ENV === 'production',
     IS_TEST: NODE_ENV === 'test',
   };

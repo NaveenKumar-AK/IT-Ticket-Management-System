@@ -4,15 +4,18 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 
 process.env.NODE_ENV = 'test';
 
-const app = require('../src/app');
+const app = require('../src/app').createApp({ authRateLimitMax: 500 });
 const Ticket = require('../src/models/Ticket');
+const User = require('../src/models/User');
 const {
-  ROLES,
+  createEmployeeAgent,
+  createAllTechnicianAgents,
+} = require('./helpers/authHelper');
+const {
   STATUSES,
   STATUS_LIST,
   HISTORY_TYPES,
   TECHNICIANS,
-  HEADERS,
   HTTP_STATUS,
   ERROR_CODES,
 } = require('../src/config/constants');
@@ -28,12 +31,12 @@ jest.setTimeout(60000);
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
-  await Ticket.init();
+  await Promise.all([Ticket.init(), User.init()]);
 });
 
 afterEach(async () => {
   jest.restoreAllMocks();
-  await Ticket.deleteMany({});
+  await Promise.all([Ticket.deleteMany({}), User.deleteMany({})]);
 });
 
 afterAll(async () => {
@@ -44,11 +47,16 @@ afterAll(async () => {
 });
 
 describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', () => {
-  function headersFor(user) {
-    return {
-      [HEADERS.USER_NAME]: user.name,
-      [HEADERS.USER_ROLE]: user.role || ROLES.TECHNICIAN,
-    };
+  let techAgents;
+  let empSession;
+
+  beforeEach(async () => {
+    techAgents = await createAllTechnicianAgents(app);
+    empSession = await createEmployeeAgent(app, { name: 'Jordan Lee' });
+  });
+
+  function techClient(tech) {
+    return techAgents[tech.name];
   }
 
   async function seedTicket({ status = STATUSES.NEW, assignee = TECH_2.name, createdAt } = {}) {
@@ -80,19 +88,22 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
     const originalCreated = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
     const ticket = await seedTicket({ status: STATUSES.NEW, assignee: TECH_2.name, createdAt: originalCreated });
 
+    const tech2Client = techClient(TECH_2);
+    const mgrClient = techClient(MANAGER);
+
     // 1. New -> In Progress (by assignee)
-    const step1 = await request(app)
+    const step1 = await tech2Client.agent
       .patch(`/api/tickets/${ticket._id}/status`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', tech2Client.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
 
     expect(step1.status).toBe(HTTP_STATUS.OK);
     expect(step1.body.ticket.status).toBe(STATUSES.IN_PROGRESS);
 
     // 2. In Progress -> Resolved (by assignee with >=10 char note)
-    const step2 = await request(app)
+    const step2 = await tech2Client.agent
       .patch(`/api/tickets/${ticket._id}/status`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', tech2Client.csrfToken)
       .send({
         status: STATUSES.RESOLVED,
         resolutionNote: 'Cleared stale IPSec session and verified steady throughput.',
@@ -104,9 +115,9 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
     expect(step2.body.ticket.resolutionNote).toContain('IPSec session');
 
     // 3. Resolved -> Reopened (by employee with reason; logs history + comment, clears active note/resolvedAt, keeps assignee & createdAt)
-    const step3 = await request(app)
+    const step3 = await empSession.agent
       .patch(`/api/tickets/${ticket._id}/status`)
-      .set({ [HEADERS.USER_NAME]: 'Jordan Lee', [HEADERS.USER_ROLE]: ROLES.EMPLOYEE })
+      .set('X-CSRF-Token', empSession.csrfToken)
       .send({
         status: STATUSES.REOPENED,
         reason: 'Tunnel dropped again after waking laptop from sleep.',
@@ -123,9 +134,9 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
     expect(step3.body.ticket.comments[0].text).toContain('Tunnel dropped again');
 
     // 4. Reopened -> In Progress (by manager override)
-    const step4 = await request(app)
+    const step4 = await mgrClient.agent
       .patch(`/api/tickets/${ticket._id}/status`)
-      .set(headersFor(MANAGER))
+      .set('X-CSRF-Token', mgrClient.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
 
     expect(step4.status).toBe(HTTP_STATUS.OK);
@@ -144,14 +155,15 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
       `${STATUSES.REOPENED}->${STATUSES.IN_PROGRESS}`,
     ]);
 
+    const mgrClient = techClient(MANAGER);
     for (const from of STATUS_LIST) {
       for (const to of STATUS_LIST) {
         if (validPairs.has(`${from}->${to}`)) continue;
 
         const ticket = await seedTicket({ status: from, assignee: TECH_2.name });
-        const res = await request(app)
+        const res = await mgrClient.agent
           .patch(`/api/tickets/${ticket._id}/status`)
-          .set(headersFor(MANAGER))
+          .set('X-CSRF-Token', mgrClient.csrfToken)
           .send({
             status: to,
             resolutionNote: 'Valid length resolution note for testing.',
@@ -168,9 +180,10 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
   it('rejects moving an unassigned legacy ticket to In Progress with 409', async () => {
     const legacy = await seedTicket({ status: STATUSES.NEW, assignee: null });
 
-    const res = await request(app)
+    const mgrClient = techClient(MANAGER);
+    const res = await mgrClient.agent
       .patch(`/api/tickets/${legacy._id}/status`)
-      .set(headersFor(MANAGER))
+      .set('X-CSRF-Token', mgrClient.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
 
     expect(res.status).toBe(HTTP_STATUS.CONFLICT);
@@ -181,9 +194,10 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
   it('enforces conditional validation on resolutionNote (>=10) and reopen reason', async () => {
     const inProgress = await seedTicket({ status: STATUSES.IN_PROGRESS, assignee: TECH_2.name });
 
-    const shortNoteRes = await request(app)
+    const tech2Client = techClient(TECH_2);
+    const shortNoteRes = await tech2Client.agent
       .patch(`/api/tickets/${inProgress._id}/status`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', tech2Client.csrfToken)
       .send({ status: STATUSES.RESOLVED, resolutionNote: 'Too short' });
 
     expect(shortNoteRes.status).toBe(HTTP_STATUS.BAD_REQUEST);
@@ -192,9 +206,9 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
 
     const resolved = await seedTicket({ status: STATUSES.RESOLVED, assignee: TECH_2.name });
 
-    const missingReasonRes = await request(app)
+    const missingReasonRes = await empSession.agent
       .patch(`/api/tickets/${resolved._id}/status`)
-      .set({ [HEADERS.USER_NAME]: 'Jordan Lee', [HEADERS.USER_ROLE]: ROLES.EMPLOYEE })
+      .set('X-CSRF-Token', empSession.csrfToken)
       .send({ status: STATUSES.REOPENED, reason: '   ' });
 
     expect(missingReasonRes.status).toBe(HTTP_STATUS.BAD_REQUEST);
@@ -206,16 +220,17 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
     const newTicket = await seedTicket({ status: STATUSES.NEW, assignee: TECH_2.name });
 
     // Employee cannot start progress
-    const empProgress = await request(app)
+    const empProgress = await empSession.agent
       .patch(`/api/tickets/${newTicket._id}/status`)
-      .set({ [HEADERS.USER_NAME]: 'Jordan Lee', [HEADERS.USER_ROLE]: ROLES.EMPLOYEE })
+      .set('X-CSRF-Token', empSession.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
     expect(empProgress.status).toBe(HTTP_STATUS.FORBIDDEN);
 
     // Non-assignee non-manager technician cannot start progress
-    const otherTechRes = await request(app)
+    const tech3Client = techClient(TECH_3);
+    const otherTechRes = await tech3Client.agent
       .patch(`/api/tickets/${newTicket._id}/status`)
-      .set(headersFor(TECH_3))
+      .set('X-CSRF-Token', tech3Client.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
     expect(otherTechRes.status).toBe(HTTP_STATUS.FORBIDDEN);
   });
@@ -232,9 +247,10 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
       return null;
     });
 
-    const res = await request(app)
+    const tech2Client = techClient(TECH_2);
+    const res = await tech2Client.agent
       .patch(`/api/tickets/${ticket._id}/status`)
-      .set(headersFor(TECH_2))
+      .set('X-CSRF-Token', tech2Client.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
 
     expect(res.status).toBe(HTTP_STATUS.CONFLICT);
@@ -243,7 +259,7 @@ describe('Module 7 — Status State Machine (PATCH /api/tickets/:id/status)', ()
 
   it('renders GET /tickets/:id with statusActionBar, resolveModal, and reopenModal', async () => {
     const ticket = await seedTicket({ status: STATUSES.NEW, assignee: TECH_2.name });
-    const res = await request(app).get(`/tickets/${ticket._id}`);
+    const res = await empSession.agent.get(`/tickets/${ticket._id}`);
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.text).toContain('statusActionBar');
     expect(res.text).toContain('resolveModal');

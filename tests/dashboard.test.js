@@ -1,18 +1,20 @@
 const mongoose = require('mongoose');
-const request = require('supertest');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
 process.env.NODE_ENV = 'test';
 
-const app = require('../src/app');
+const app = require('../src/app').createApp({ authRateLimitMax: 500 });
 const Ticket = require('../src/models/Ticket');
+const User = require('../src/models/User');
 const dashboardService = require('../src/services/dashboardService');
 const {
-  ROLES,
+  createEmployeeAgent,
+  createTechnicianAgent,
+} = require('./helpers/authHelper');
+const {
   STATUSES,
   HISTORY_TYPES,
   TECHNICIANS,
-  HEADERS,
   HTTP_STATUS,
   ERROR_CODES,
 } = require('../src/config/constants');
@@ -28,11 +30,11 @@ jest.setTimeout(60000);
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
-  await Ticket.init();
+  await Promise.all([Ticket.init(), User.init()]);
 });
 
 afterEach(async () => {
-  await Ticket.deleteMany({});
+  await Promise.all([Ticket.deleteMany({}), User.deleteMany({})]);
 });
 
 afterAll(async () => {
@@ -43,15 +45,9 @@ afterAll(async () => {
 });
 
 describe('Module 9 — Manager Dashboard ($facet Aggregation & /dashboard UI)', () => {
-  function headersFor(user) {
-    return {
-      [HEADERS.USER_NAME]: user.name,
-      [HEADERS.USER_ROLE]: user.role || ROLES.TECHNICIAN,
-    };
-  }
-
-  it('renders /dashboard EJS shell cleanly', async () => {
-    const res = await request(app).get('/dashboard');
+  it('renders /dashboard EJS shell cleanly for authenticated users', async () => {
+    const mgr = await createTechnicianAgent(app, MANAGER);
+    const res = await mgr.agent.get('/dashboard');
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.headers['content-type']).toMatch(/text\/html/);
     expect(res.text).toContain('dashboardForbiddenState');
@@ -63,37 +59,29 @@ describe('Module 9 — Manager Dashboard ($facet Aggregation & /dashboard UI)', 
   });
 
   it('enforces manager-only access on GET /api/dashboard', async () => {
-    const empRes = await request(app)
-      .get('/api/dashboard')
-      .set({ [HEADERS.USER_NAME]: 'Jordan Lee', [HEADERS.USER_ROLE]: ROLES.EMPLOYEE });
+    const emp = await createEmployeeAgent(app, { name: 'Jordan Lee' });
+    const empRes = await emp.agent.get('/api/dashboard');
     expect(empRes.status).toBe(HTTP_STATUS.FORBIDDEN);
 
-    const techRes = await request(app)
-      .get('/api/dashboard')
-      .set(headersFor(TECH_2));
+    const tech = await createTechnicianAgent(app, TECH_2);
+    const techRes = await tech.agent.get('/api/dashboard');
     expect(techRes.status).toBe(HTTP_STATUS.FORBIDDEN);
     expect(techRes.body.error.code).toBe(ERROR_CODES.FORBIDDEN);
 
-    const mgrRes = await request(app)
-      .get('/api/dashboard')
-      .set(headersFor(MANAGER));
+    const mgr = await createTechnicianAgent(app, MANAGER);
+    const mgrRes = await mgr.agent.get('/api/dashboard');
     expect(mgrRes.status).toBe(HTTP_STATUS.OK);
   });
 
   it('validates thresholdDays between 1 and 60', async () => {
-    const tooLow = await request(app)
-      .get('/api/dashboard?thresholdDays=0')
-      .set(headersFor(MANAGER));
+    const mgr = await createTechnicianAgent(app, MANAGER);
+    const tooLow = await mgr.agent.get('/api/dashboard?thresholdDays=0');
     expect(tooLow.status).toBe(HTTP_STATUS.BAD_REQUEST);
 
-    const tooHigh = await request(app)
-      .get('/api/dashboard?thresholdDays=61')
-      .set(headersFor(MANAGER));
+    const tooHigh = await mgr.agent.get('/api/dashboard?thresholdDays=61');
     expect(tooHigh.status).toBe(HTTP_STATUS.BAD_REQUEST);
 
-    const nonInt = await request(app)
-      .get('/api/dashboard?thresholdDays=abc')
-      .set(headersFor(MANAGER));
+    const nonInt = await mgr.agent.get('/api/dashboard?thresholdDays=abc');
     expect(nonInt.status).toBe(HTTP_STATUS.BAD_REQUEST);
   });
 

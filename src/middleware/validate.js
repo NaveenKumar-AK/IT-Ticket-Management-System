@@ -12,6 +12,7 @@ const {
   SORT_OPTION_LIST,
   TRANSFER_NOTE,
   FIELD_LIMITS,
+  PASSWORD_POLICY,
   HTTP_STATUS,
   ERROR_CODES,
 } = require('../config/constants');
@@ -178,6 +179,90 @@ const dashboardQuerySchema = z.object({
   ),
 });
 
+const PASSWORD_COMPLEXITY_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/;
+
+const passwordSchema = z
+  .string({ error: 'Password is required' })
+  .min(
+    PASSWORD_POLICY.MIN_LENGTH,
+    `Password must be at least ${PASSWORD_POLICY.MIN_LENGTH} characters`
+  )
+  .max(
+    PASSWORD_POLICY.MAX_LENGTH,
+    `Password cannot exceed ${PASSWORD_POLICY.MAX_LENGTH} characters`
+  )
+  .regex(
+    PASSWORD_COMPLEXITY_REGEX,
+    'Password must include at least one uppercase letter, one lowercase letter, and one number'
+  );
+
+const registerSchema = z
+  .object({
+    name: z
+      .string({ error: 'Full name is required' })
+      .trim()
+      .min(2, 'Full name must be at least 2 characters')
+      .max(
+        FIELD_LIMITS.USER_NAME_MAX,
+        `Full name cannot exceed ${FIELD_LIMITS.USER_NAME_MAX} characters`
+      ),
+    email: z
+      .string({ error: 'Work email is required' })
+      .trim()
+      .toLowerCase()
+      .max(FIELD_LIMITS.EMAIL_MAX, `Email cannot exceed ${FIELD_LIMITS.EMAIL_MAX} characters`)
+      .email('Please provide a valid work email address'),
+    password: passwordSchema,
+    confirmPassword: z.string({ error: 'Password confirmation is required' }),
+    role: z.any().optional(),
+    isManager: z.any().optional(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Passwords do not match',
+  });
+
+const loginSchema = z.object({
+  email: z
+    .string({ error: 'Email address is required' })
+    .trim()
+    .toLowerCase()
+    .email('Please provide a valid email address'),
+  password: z
+    .string({ error: 'Password is required' })
+    .min(1, 'Password is required')
+    .max(PASSWORD_POLICY.MAX_LENGTH, 'Invalid password length'),
+  rememberMe: z.boolean().optional().default(false),
+});
+
+const activateAccountSchema = z
+  .object({
+    token: z.string({ error: 'Invitation token is required' }).trim().min(10, 'Invalid invitation token'),
+    password: passwordSchema,
+    confirmPassword: z.string({ error: 'Password confirmation is required' }),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Passwords do not match',
+  });
+
+const inviteTechnicianSchema = z.object({
+  name: z
+    .string({ error: 'Technician name is required' })
+    .trim()
+    .min(2, 'Name must be at least 2 characters')
+    .max(FIELD_LIMITS.USER_NAME_MAX),
+  email: z
+    .string({ error: 'Work email is required' })
+    .trim()
+    .toLowerCase()
+    .max(FIELD_LIMITS.EMAIL_MAX)
+    .email('Please provide a valid email address'),
+  isManager: z.boolean().optional().default(false),
+});
+
+const PRESERVED_SECRET_FIELDS = new Set(['password', 'confirmPassword']);
+
 /**
  * Sanitises req[target] against NoSQL operator injection and HTML/script injection,
  * validates against a Zod schema (stripping unknown fields), and forwards
@@ -189,7 +274,7 @@ const dashboardQuerySchema = z.object({
 function validate(schema, target = 'body') {
   return function validateMiddleware(req, _res, next) {
     const raw = req[target] === undefined ? {} : req[target];
-    const sanitized = sanitizeInput(raw);
+    const sanitized = sanitizeInput(raw, { preserveTextKeys: PRESERVED_SECRET_FIELDS });
     const parsed = schema.safeParse(sanitized);
 
     if (!parsed.success) {
@@ -222,4 +307,8 @@ module.exports = {
   addCommentSchema,
   listTicketsQuerySchema,
   dashboardQuerySchema,
+  registerSchema,
+  loginSchema,
+  activateAccountSchema,
+  inviteTechnicianSchema,
 };

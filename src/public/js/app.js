@@ -1,127 +1,36 @@
 (function initHelpdeskShell() {
-  const STORAGE_KEY = 'it_helpdesk_identity_v1';
-  const DEFAULT_EMPLOYEE_NAME = 'Jordan Lee';
-
-  const signInAsSelect = document.getElementById('signInAsSelect');
-  const employeeWrapper = document.getElementById('employeeNameWrapper');
-  const nameInput = document.getElementById('identityNameInput');
-  const badge = document.getElementById('identityBadge');
-  const summaryEl = document.getElementById('identitySummary');
-  const dashboardNav = document.getElementById('nav-dashboard');
   const mobileMenuBtn = document.getElementById('mobileMenuBtn');
   const sidebar = document.getElementById('sidebar');
   const sidebarBackdrop = document.getElementById('sidebarBackdrop');
   const toastContainer = document.getElementById('toastContainer');
+  const profileMenuBtn = document.getElementById('profileMenuBtn');
+  const profileMenuDropdown = document.getElementById('profileMenuDropdown');
+  const logoutBtn = document.getElementById('logoutBtn');
 
-  function loadIdentity() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.role && parsed.name) {
-          return {
-            role: parsed.role === 'technician' ? 'technician' : 'employee',
-            name: String(parsed.name),
-            employeeName: parsed.employeeName ? String(parsed.employeeName) : DEFAULT_EMPLOYEE_NAME,
-            isManager: Boolean(parsed.isManager),
-          };
-        }
-      }
-    } catch {
-      // Ignore storage read issues
+  function readAuthenticatedUser() {
+    const ds = document.body ? document.body.dataset : {};
+    if (!ds || !ds.authName) {
+      return null;
     }
     return {
-      role: 'employee',
-      name: DEFAULT_EMPLOYEE_NAME,
-      employeeName: DEFAULT_EMPLOYEE_NAME,
-      isManager: false,
+      id: ds.authId || '',
+      name: ds.authName,
+      email: ds.authEmail || '',
+      role: ds.authRole === 'technician' ? 'technician' : 'employee',
+      isManager: ds.authManager === 'true',
     };
   }
 
-  function saveIdentity(identity) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(identity));
-    } catch {
-      // Ignore storage write issues
-    }
-  }
+  window.helpdeskIdentity = readAuthenticatedUser();
 
-  function syncUI(emitChange) {
-    if (!signInAsSelect) return;
+  window.getIdentity = function getIdentity() {
+    return window.helpdeskIdentity || readAuthenticatedUser();
+  };
 
-    const selectedOption = signInAsSelect.options[signInAsSelect.selectedIndex];
-    const isTech = Boolean(selectedOption && selectedOption.getAttribute('data-role') === 'technician');
-
-    if (employeeWrapper) {
-      employeeWrapper.classList.toggle('is-hidden', isTech);
-    }
-
-    const stored = loadIdentity();
-    const employeeName = nameInput
-      ? nameInput.value.trim() || DEFAULT_EMPLOYEE_NAME
-      : stored.employeeName || DEFAULT_EMPLOYEE_NAME;
-
-    const activeName = isTech
-      ? selectedOption.getAttribute('data-name') || ''
-      : employeeName;
-
-    const isManager = isTech && selectedOption.getAttribute('data-manager') === 'true';
-    const role = isTech ? 'technician' : 'employee';
-
-    if (badge) {
-      if (!isTech) {
-        badge.textContent = 'Employee';
-      } else {
-        badge.textContent = isManager ? 'Manager' : 'Technician';
-      }
-    }
-
-    if (dashboardNav) {
-      dashboardNav.classList.toggle('is-hidden', !isManager);
-    }
-
-    if (summaryEl) {
-      const roleLabel = !isTech ? 'Employee' : isManager ? 'Technician · Manager' : 'Technician';
-      summaryEl.textContent = `${activeName} (${roleLabel})`;
-    }
-
-    const identity = {
-      role,
-      name: activeName,
-      employeeName,
-      isManager,
-    };
-
-    saveIdentity(identity);
-    window.helpdeskIdentity = identity;
-
-    if (emitChange) {
-      window.dispatchEvent(new CustomEvent('identity:change', { detail: identity }));
-    }
-  }
-
-  if (signInAsSelect) {
-    const initial = loadIdentity();
-    if (nameInput) {
-      nameInput.value =
-        initial.employeeName || (initial.role === 'employee' ? initial.name : DEFAULT_EMPLOYEE_NAME);
-    }
-
-    if (initial.role === 'technician') {
-      const techValue = `tech:${initial.name}`;
-      const hasMatch = Array.from(signInAsSelect.options).some((opt) => opt.value === techValue);
-      signInAsSelect.value = hasMatch ? techValue : 'employee';
-    } else {
-      signInAsSelect.value = 'employee';
-    }
-
-    signInAsSelect.addEventListener('change', () => syncUI(true));
-    if (nameInput) {
-      nameInput.addEventListener('input', () => syncUI(true));
-    }
-
-    syncUI(false);
-  }
+  window.getCsrfToken = function getCsrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') || '' : '';
+  };
 
   function setSidebarOpen(isOpen) {
     if (!sidebar || !mobileMenuBtn) return;
@@ -140,6 +49,83 @@
   if (sidebarBackdrop) {
     sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
   }
+
+  function setProfileMenuOpen(isOpen) {
+    if (!profileMenuBtn || !profileMenuDropdown) return;
+    profileMenuDropdown.classList.toggle('is-hidden', !isOpen);
+    profileMenuBtn.setAttribute('aria-expanded', String(isOpen));
+  }
+
+  if (profileMenuBtn && profileMenuDropdown) {
+    profileMenuBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const willOpen = profileMenuDropdown.classList.contains('is-hidden');
+      setProfileMenuOpen(willOpen);
+    });
+
+    document.addEventListener('click', (event) => {
+      if (
+        !profileMenuDropdown.classList.contains('is-hidden') &&
+        !profileMenuDropdown.contains(event.target) &&
+        !profileMenuBtn.contains(event.target)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !profileMenuDropdown.classList.contains('is-hidden')) {
+        setProfileMenuOpen(false);
+        profileMenuBtn.focus();
+      }
+    });
+  }
+
+  if (logoutBtn) {
+    logoutBtn.addEventListener('click', async () => {
+      logoutBtn.disabled = true;
+      logoutBtn.textContent = 'Signing out...';
+      try {
+        const data = await window.api.post('/api/auth/logout', {});
+        window.location.assign((data && data.redirectTo) || '/login');
+      } catch {
+        window.location.assign('/login');
+      }
+    });
+  }
+
+  window.showToast = function showToast(message, type = 'info', durationMs = 4500) {
+    if (!toastContainer || !message) return;
+
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.setAttribute('role', 'status');
+
+    const textSpan = document.createElement('span');
+    textSpan.className = 'toast-message';
+    textSpan.textContent = message;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', 'Dismiss notification');
+    closeBtn.textContent = '\u00d7';
+
+    const removeToast = () => {
+      if (toast.parentNode) {
+        toast.parentNode.removeChild(toast);
+      }
+    };
+
+    closeBtn.addEventListener('click', removeToast);
+    toast.appendChild(textSpan);
+    toast.appendChild(closeBtn);
+    toastContainer.appendChild(toast);
+
+    if (durationMs > 0) {
+      setTimeout(removeToast, durationMs);
+    }
+  };
 
   window.showConfirmDialog = function showConfirmDialog({
     title = 'Confirm Action',
@@ -193,50 +179,5 @@
       modal.addEventListener('click', onBackdrop);
       document.addEventListener('keydown', onEscape);
     });
-  };
-
-  window.getIdentity = function getIdentity() {
-    return window.helpdeskIdentity || loadIdentity();
-  };
-
-  window.getIdentityHeaders = function getIdentityHeaders() {
-    const current = window.getIdentity();
-    return {
-      'x-user-name': current.name,
-      'x-user-role': current.role,
-    };
-  };
-
-  window.showToast = function showToast(message, type = 'info', durationMs = 4500) {
-    if (!toastContainer || !message) return;
-
-    const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
-    toast.setAttribute('role', 'status');
-
-    const textSpan = document.createElement('span');
-    textSpan.className = 'toast-message';
-    textSpan.textContent = message;
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'toast-close';
-    closeBtn.setAttribute('aria-label', 'Dismiss notification');
-    closeBtn.textContent = '\u00d7';
-
-    const removeToast = () => {
-      if (toast.parentNode) {
-        toast.parentNode.removeChild(toast);
-      }
-    };
-
-    closeBtn.addEventListener('click', removeToast);
-    toast.appendChild(textSpan);
-    toast.appendChild(closeBtn);
-    toastContainer.appendChild(toast);
-
-    if (durationMs > 0) {
-      setTimeout(removeToast, durationMs);
-    }
   };
 })();

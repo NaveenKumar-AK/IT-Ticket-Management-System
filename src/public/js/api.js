@@ -15,7 +15,7 @@
     }
 
     if (status === 401) {
-      window.showToast(`Identity required (401): ${message}`, 'warning');
+      window.showToast(`Session required (401): ${message}`, 'warning');
       return;
     }
     if (status === 403) {
@@ -34,10 +34,10 @@
   }
 
   /**
-   * Shared fetch wrapper attaching x-user-name and x-user-role headers
-   * and surfacing 401/403/409/500 API errors as toast notifications.
+   * Shared fetch wrapper relying on server-side HTTP-only session cookies,
+   * attaching X-CSRF-Token on state-changing requests, and surfacing API errors.
    * @param {string} url - Request path.
-   * @param {RequestInit & { silentErrorToast?: boolean }} [options={}]
+   * @param {RequestInit & { silentErrorToast?: boolean, skipAuthRedirect?: boolean }} [options={}]
    * @returns {Promise<any>}
    */
   async function request(url, options = {}) {
@@ -45,15 +45,22 @@
       headers: customHeaders = {},
       body,
       silentErrorToast = false,
+      skipAuthRedirect = false,
       ...restOptions
     } = options;
 
-    const identityHeaders =
-      typeof window.getIdentityHeaders === 'function' ? window.getIdentityHeaders() : {};
+    const method = String(restOptions.method || 'GET').toUpperCase();
+    const csrfHeaders = {};
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const csrfToken = typeof window.getCsrfToken === 'function' ? window.getCsrfToken() : '';
+      if (csrfToken) {
+        csrfHeaders['X-CSRF-Token'] = csrfToken;
+      }
+    }
 
     const headers = {
       Accept: 'application/json',
-      ...identityHeaders,
+      ...csrfHeaders,
       ...customHeaders,
     };
 
@@ -67,6 +74,7 @@
     try {
       response = await fetch(url, {
         ...restOptions,
+        credentials: 'same-origin',
         headers,
         body: serializedBody,
       });
@@ -89,6 +97,12 @@
       const code = errObj.code || `HTTP_${response.status}`;
       const message = errObj.message || response.statusText || 'Request failed';
       const details = errObj.details || null;
+
+      if (response.status === 401 && !skipAuthRedirect) {
+        const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+        window.location.assign(`/login?next=${nextUrl}`);
+        throw new ApiError(response.status, code, message, details);
+      }
 
       if (!silentErrorToast) {
         toastForStatus(response.status, message);

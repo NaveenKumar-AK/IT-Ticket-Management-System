@@ -1,6 +1,7 @@
 const express = require('express');
 const identityMiddleware = require('../middleware/identity');
 const authorize = require('../middleware/authorize');
+const { verifyCsrf } = require('../middleware/csrf');
 const {
   validate,
   createTicketSchema,
@@ -33,6 +34,7 @@ router.get(
 router.post(
   '/',
   identityMiddleware,
+  verifyCsrf,
   authorize.forAction(ACTIONS.RAISE),
   validate(createTicketSchema),
   ticketController.create
@@ -41,6 +43,7 @@ router.post(
 router.patch(
   '/:id/transfer',
   identityMiddleware,
+  verifyCsrf,
   authorize.forAction(ACTIONS.TRANSFER),
   validate(transferTicketSchema),
   ticketController.transfer
@@ -49,6 +52,7 @@ router.patch(
 router.patch(
   '/:id/status',
   identityMiddleware,
+  verifyCsrf,
   authorize.forAction(ACTIONS.CHANGE_STATUS),
   validate(changeStatusSchema),
   ticketController.changeStatus
@@ -57,6 +61,7 @@ router.patch(
 router.patch(
   '/:id/priority',
   identityMiddleware,
+  verifyCsrf,
   authorize.forAction(ACTIONS.SET_PRIORITY),
   validate(setPrioritySchema),
   ticketController.setPriority
@@ -65,6 +70,7 @@ router.patch(
 router.post(
   '/:id/comments',
   identityMiddleware,
+  verifyCsrf,
   authorize.forAction(ACTIONS.COMMENT),
   validate(addCommentSchema),
   ticketController.addComment

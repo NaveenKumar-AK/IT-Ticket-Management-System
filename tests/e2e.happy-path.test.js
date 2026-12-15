@@ -1,18 +1,20 @@
 const mongoose = require('mongoose');
-const request = require('supertest');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
 process.env.NODE_ENV = 'test';
 
-const app = require('../src/app');
+const app = require('../src/app').createApp({ authRateLimitMax: 500 });
 const Ticket = require('../src/models/Ticket');
+const User = require('../src/models/User');
 const dashboardService = require('../src/services/dashboardService');
 const {
-  ROLES,
+  createEmployeeAgent,
+  createTechnicianAgent,
+} = require('./helpers/authHelper');
+const {
   STATUSES,
   HISTORY_TYPES,
   TECHNICIANS,
-  HEADERS,
   HTTP_STATUS,
   ERROR_CODES,
 } = require('../src/config/constants');
@@ -27,11 +29,11 @@ jest.setTimeout(60000);
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
-  await Ticket.init();
+  await Promise.all([Ticket.init(), User.init()]);
 });
 
 afterEach(async () => {
-  await Ticket.deleteMany({});
+  await Promise.all([Ticket.deleteMany({}), User.deleteMany({})]);
 });
 
 afterAll(async () => {
@@ -42,23 +44,15 @@ afterAll(async () => {
 });
 
 describe('Module 10 — End-to-End Happy Path & Request-ID Tracing', () => {
-  const employeeHeaders = {
-    [HEADERS.USER_NAME]: 'Jordan Lee',
-    [HEADERS.USER_ROLE]: ROLES.EMPLOYEE,
-  };
-
-  function techHeaders(tech) {
-    return {
-      [HEADERS.USER_NAME]: tech.name,
-      [HEADERS.USER_ROLE]: ROLES.TECHNICIAN,
-    };
-  }
-
   it('runs the full E2E lifecycle: raise -> round-robin assign -> transfer -> in progress -> resolve -> reopen -> resolve -> closedThisMonth', async () => {
+    const emp = await createEmployeeAgent(app, { name: 'Jordan Lee' });
+    const mgr = await createTechnicianAgent(app, MANAGER);
+    const tech2 = await createTechnicianAgent(app, TECH_2);
+
     // 1. Employee raises a ticket
-    const raiseRes = await request(app)
+    const raiseRes = await emp.agent
       .post('/api/tickets')
-      .set(employeeHeaders)
+      .set('X-CSRF-Token', emp.csrfToken)
       .set('X-Request-Id', 'e2e-trace-001')
       .send({
         requesterName: 'Jordan Lee',
@@ -77,9 +71,9 @@ describe('Module 10 — End-to-End Happy Path & Request-ID Tracing', () => {
     expect(raiseRes.body.ticket.priority).toBeNull();
 
     // 2. Manager transfers ticket to TECH_2 with a required note
-    const transferRes = await request(app)
+    const transferRes = await mgr.agent
       .patch(`/api/tickets/${ticketId}/transfer`)
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({
         toTechnician: TECH_2.name,
         note: 'Priya handles VPN client certificate and profile debugging.',
@@ -89,33 +83,33 @@ describe('Module 10 — End-to-End Happy Path & Request-ID Tracing', () => {
     expect(transferRes.body.ticket.isTransferred).toBe(true);
 
     // 3. Assigned technician sets priority separately from claimedUrgency
-    const priorityRes = await request(app)
+    const priorityRes = await tech2.agent
       .patch(`/api/tickets/${ticketId}/priority`)
-      .set(techHeaders(TECH_2))
+      .set('X-CSRF-Token', tech2.csrfToken)
       .send({ priority: 'Critical' });
     expect(priorityRes.status).toBe(HTTP_STATUS.OK);
     expect(priorityRes.body.ticket.priority).toBe('Critical');
     expect(priorityRes.body.ticket.claimedUrgency).toBe('High');
 
     // 4. Assigned technician moves to In Progress
-    const inProgressRes = await request(app)
+    const inProgressRes = await tech2.agent
       .patch(`/api/tickets/${ticketId}/status`)
-      .set(techHeaders(TECH_2))
+      .set('X-CSRF-Token', tech2.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
     expect(inProgressRes.status).toBe(HTTP_STATUS.OK);
     expect(inProgressRes.body.ticket.status).toBe(STATUSES.IN_PROGRESS);
 
     // 5. Technician adds diagnostic comment
-    const commentRes = await request(app)
+    const commentRes = await tech2.agent
       .post(`/api/tickets/${ticketId}/comments`)
-      .set(techHeaders(TECH_2))
+      .set('X-CSRF-Token', tech2.csrfToken)
       .send({ text: 'Pushed updated WireGuard MTU profile to your workstation.' });
     expect(commentRes.status).toBe(HTTP_STATUS.CREATED);
 
     // 6. Technician resolves with mandatory resolution note
-    const resolve1Res = await request(app)
+    const resolve1Res = await tech2.agent
       .patch(`/api/tickets/${ticketId}/status`)
-      .set(techHeaders(TECH_2))
+      .set('X-CSRF-Token', tech2.csrfToken)
       .send({
         status: STATUSES.RESOLVED,
         resolutionNote: 'Applied MTU 1380 fix and verified 30-minute continuous tunnel.',
@@ -125,9 +119,9 @@ describe('Module 10 — End-to-End Happy Path & Request-ID Tracing', () => {
     expect(resolve1Res.body.ticket.resolvedAt).toBeTruthy();
 
     // 7. Employee reopens with reason
-    const reopenRes = await request(app)
+    const reopenRes = await emp.agent
       .patch(`/api/tickets/${ticketId}/status`)
-      .set(employeeHeaders)
+      .set('X-CSRF-Token', emp.csrfToken)
       .send({
         status: STATUSES.REOPENED,
         reason: 'Dropped once more during morning standup video call.',
@@ -138,15 +132,15 @@ describe('Module 10 — End-to-End Happy Path & Request-ID Tracing', () => {
     expect(reopenRes.body.ticket.resolvedAt).toBeNull();
 
     // 8. Technician resumes In Progress then resolves again
-    const resumeRes = await request(app)
+    const resumeRes = await tech2.agent
       .patch(`/api/tickets/${ticketId}/status`)
-      .set(techHeaders(TECH_2))
+      .set('X-CSRF-Token', tech2.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
     expect(resumeRes.status).toBe(HTTP_STATUS.OK);
 
-    const resolve2Res = await request(app)
+    const resolve2Res = await tech2.agent
       .patch(`/api/tickets/${ticketId}/status`)
-      .set(techHeaders(TECH_2))
+      .set('X-CSRF-Token', tech2.csrfToken)
       .send({
         status: STATUSES.RESOLVED,
         resolutionNote: 'Replaced corrupted client keypair and confirmed stable call.',
@@ -154,18 +148,14 @@ describe('Module 10 — End-to-End Happy Path & Request-ID Tracing', () => {
     expect(resolve2Res.status).toBe(HTTP_STATUS.OK);
 
     // 9. Manager dashboard counts the ticket ONCE in closedThisMonth
-    const dashRes = await request(app)
-      .get('/api/dashboard')
-      .set(techHeaders(MANAGER));
+    const dashRes = await mgr.agent.get('/api/dashboard');
     expect(dashRes.status).toBe(HTTP_STATUS.OK);
     expect(dashRes.body.closedThisMonth).toBe(1);
     expect(dashRes.body.countsByStatus[STATUSES.RESOLVED]).toBe(1);
     expect(dashRes.body.ageingTickets.count).toBe(0);
 
     // 10. Detail view reflects full chronological audit trail
-    const detailRes = await request(app)
-      .get(`/api/tickets/${ticketId}`)
-      .set(employeeHeaders);
+    const detailRes = await emp.agent.get(`/api/tickets/${ticketId}`);
     expect(detailRes.status).toBe(HTTP_STATUS.OK);
     expect(detailRes.body.ticket.history.map((h) => h.type)).toEqual([
       HISTORY_TYPES.CREATED,
@@ -182,77 +172,80 @@ describe('Module 10 — End-to-End Happy Path & Request-ID Tracing', () => {
   });
 
   it('covers sort=newest/oldest, idempotent priority, invalid IDs/404s across mutations, and empty workload balance', async () => {
-    const t1 = await request(app)
+    const emp = await createEmployeeAgent(app, { name: 'Jordan Lee' });
+    const mgr = await createTechnicianAgent(app, MANAGER);
+
+    const t1 = await emp.agent
       .post('/api/tickets')
-      .set(employeeHeaders)
+      .set('X-CSRF-Token', emp.csrfToken)
       .send({ category: 'Hardware', title: 'Sort test ticket A' });
-    const t2 = await request(app)
+    const t2 = await emp.agent
       .post('/api/tickets')
-      .set(employeeHeaders)
+      .set('X-CSRF-Token', emp.csrfToken)
       .send({ category: 'Software', title: 'Sort test ticket B' });
 
-    const newest = await request(app).get('/api/tickets?sort=newest').set(employeeHeaders);
+    const newest = await emp.agent.get('/api/tickets?sort=newest');
     expect(newest.status).toBe(HTTP_STATUS.OK);
     expect(newest.body.items[0].ticketNumber).toBe(t2.body.ticket.ticketNumber);
 
-    const oldest = await request(app).get('/api/tickets?sort=oldest').set(employeeHeaders);
+    const oldest = await emp.agent.get('/api/tickets?sort=oldest');
     expect(oldest.status).toBe(HTTP_STATUS.OK);
     expect(oldest.body.items[0].ticketNumber).toBe(t1.body.ticket.ticketNumber);
 
     // Idempotent priority update (same value twice -> 1 priority_changed entry)
     const ticketId = t1.body.ticket._id;
-    await request(app)
+    await mgr.agent
       .patch(`/api/tickets/${ticketId}/priority`)
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ priority: 'Medium' });
-    const samePri = await request(app)
+    const samePri = await mgr.agent
       .patch(`/api/tickets/${ticketId}/priority`)
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ priority: 'Medium' });
     expect(samePri.status).toBe(HTTP_STATUS.OK);
     expect(samePri.body.ticket.history.filter((h) => h.type === HISTORY_TYPES.PRIORITY_CHANGED)).toHaveLength(1);
 
     // Invalid IDs & 404s across transfer / status / priority / comment
     const missingId = new mongoose.Types.ObjectId();
-    const badTransfer = await request(app)
+    const badTransfer = await mgr.agent
       .patch('/api/tickets/bad-id/transfer')
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ toTechnician: TECH_2.name, note: 'Valid note for bad id check.' });
     expect(badTransfer.status).toBe(HTTP_STATUS.BAD_REQUEST);
 
-    const missingTransfer = await request(app)
+    const missingTransfer = await mgr.agent
       .patch(`/api/tickets/${missingId}/transfer`)
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ toTechnician: TECH_2.name, note: 'Valid note for missing id check.' });
     expect(missingTransfer.status).toBe(HTTP_STATUS.NOT_FOUND);
 
-    const badStatus = await request(app)
+    const badStatus = await mgr.agent
       .patch('/api/tickets/bad-id/status')
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
     expect(badStatus.status).toBe(HTTP_STATUS.BAD_REQUEST);
 
-    const missingStatus = await request(app)
+    const missingStatus = await mgr.agent
       .patch(`/api/tickets/${missingId}/status`)
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ status: STATUSES.IN_PROGRESS });
     expect(missingStatus.status).toBe(HTTP_STATUS.NOT_FOUND);
 
-    const badPriority = await request(app)
+    const badPriority = await mgr.agent
       .patch('/api/tickets/bad-id/priority')
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ priority: 'High' });
     expect(badPriority.status).toBe(HTTP_STATUS.BAD_REQUEST);
 
-    const missingPriority = await request(app)
+    const missingPriority = await mgr.agent
       .patch(`/api/tickets/${missingId}/priority`)
-      .set(techHeaders(MANAGER))
+      .set('X-CSRF-Token', mgr.csrfToken)
       .send({ priority: 'High' });
     expect(missingPriority.status).toBe(HTTP_STATUS.NOT_FOUND);
 
-    const badComment = await request(app)
+    const badComment = await emp.agent
       .post('/api/tickets/bad-id/comments')
-      .set(employeeHeaders)
+      .set('X-CSRF-Token', emp.csrfToken)
       .send({ text: 'Invalid ticket id' });
     expect(badComment.status).toBe(HTTP_STATUS.BAD_REQUEST);
     expect(badComment.body.error.code).toBe(ERROR_CODES.BAD_REQUEST);
