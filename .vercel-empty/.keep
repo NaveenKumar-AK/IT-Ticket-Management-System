@@ -1,0 +1,1 @@
+# Empty output directory so Vercel proxies all routes to Render without stale static asset drift.
