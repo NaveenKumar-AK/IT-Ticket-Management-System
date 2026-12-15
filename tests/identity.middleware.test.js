@@ -56,44 +56,43 @@ function buildProtectedTestApp() {
   return app;
 }
 
-describe('Module 3 — Role & Identity Layer', () => {
+describe('Module 3 / CR-01 — Role & Identity Layer', () => {
   const app = buildProtectedTestApp();
 
   describe('permissions matrix', () => {
-    it('documents all 9 required domain actions cleanly', () => {
+    it('documents all domain actions cleanly with employee and technician roles', () => {
       expect(Object.keys(PERMISSIONS)).toEqual(
         expect.arrayContaining([
           ACTIONS.RAISE,
           ACTIONS.VIEW,
           ACTIONS.COMMENT,
-          ACTIONS.SELF_ASSIGN,
-          ACTIONS.ASSIGN_OTHERS,
-          ACTIONS.REASSIGN,
+          ACTIONS.TRANSFER,
           ACTIONS.CHANGE_STATUS,
           ACTIONS.SET_PRIORITY,
           ACTIONS.DASHBOARD,
         ])
       );
 
-      expect(hasPermission({ role: ROLES.STAFF, isManager: false }, ACTIONS.RAISE)).toBe(true);
-      expect(hasPermission({ role: ROLES.STAFF, isManager: false }, ACTIONS.CHANGE_STATUS)).toBe(false);
-      expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: false }, ACTIONS.SELF_ASSIGN)).toBe(true);
-      expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: false }, ACTIONS.REASSIGN)).toBe(false);
+      expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.RAISE)).toBe(true);
+      expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.TRANSFER)).toBe(false);
+      expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.CHANGE_STATUS)).toBe(false);
+      expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: false }, ACTIONS.TRANSFER)).toBe(true);
+      expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: false }, ACTIONS.DASHBOARD)).toBe(false);
       expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: true }, ACTIONS.DASHBOARD)).toBe(true);
     });
   });
 
   describe('identityMiddleware', () => {
-    it('attaches staff identity when valid staff headers are provided', async () => {
+    it('attaches employee identity when valid employee headers are provided', async () => {
       const res = await request(app)
         .get('/whoami')
         .set(HEADERS.USER_NAME, 'Jordan Lee')
-        .set(HEADERS.USER_ROLE, ROLES.STAFF);
+        .set(HEADERS.USER_ROLE, ROLES.EMPLOYEE);
 
       expect(res.status).toBe(HTTP_STATUS.OK);
       expect(res.body.user).toEqual({
         name: 'Jordan Lee',
-        role: ROLES.STAFF,
+        role: ROLES.EMPLOYEE,
         isManager: false,
       });
     });
@@ -132,19 +131,27 @@ describe('Module 3 — Role & Identity Layer', () => {
       const blankNameRes = await request(app)
         .get('/whoami')
         .set(HEADERS.USER_NAME, '   ')
-        .set(HEADERS.USER_ROLE, ROLES.STAFF);
+        .set(HEADERS.USER_ROLE, ROLES.EMPLOYEE);
       expect(blankNameRes.status).toBe(HTTP_STATUS.UNAUTHORIZED);
       expect(blankNameRes.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
     });
 
-    it('returns 401 when role is invalid', async () => {
-      const res = await request(app)
+    it('returns 401 when role is invalid (including legacy "staff")', async () => {
+      const invalidRes = await request(app)
         .get('/whoami')
         .set(HEADERS.USER_NAME, 'Jordan Lee')
         .set(HEADERS.USER_ROLE, 'admin');
 
-      expect(res.status).toBe(HTTP_STATUS.UNAUTHORIZED);
-      expect(res.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
+      expect(invalidRes.status).toBe(HTTP_STATUS.UNAUTHORIZED);
+      expect(invalidRes.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
+
+      const legacyRes = await request(app)
+        .get('/whoami')
+        .set(HEADERS.USER_NAME, 'Jordan Lee')
+        .set(HEADERS.USER_ROLE, 'staff');
+
+      expect(legacyRes.status).toBe(HTTP_STATUS.UNAUTHORIZED);
+      expect(legacyRes.body.error.code).toBe(ERROR_CODES.UNAUTHORIZED);
     });
 
     it('returns 401 when a technician name is forged', async () => {
@@ -160,11 +167,11 @@ describe('Module 3 — Role & Identity Layer', () => {
   });
 
   describe('authorize middleware', () => {
-    it('returns 403 when a staff user calls a technician-only route', async () => {
+    it('returns 403 when an employee calls a technician-only route', async () => {
       const res = await request(app)
         .patch('/tech-only')
         .set(HEADERS.USER_NAME, 'Jordan Lee')
-        .set(HEADERS.USER_ROLE, ROLES.STAFF);
+        .set(HEADERS.USER_ROLE, ROLES.EMPLOYEE);
 
       expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
       expect(res.body).toEqual({
@@ -206,7 +213,7 @@ describe('Module 3 — Role & Identity Layer', () => {
 
     it('returns 401 if authorize runs without req.user', async () => {
       const bareApp = express();
-      bareApp.get('/bare', authorize({ roles: [ROLES.STAFF] }), (_req, res) => res.json({ ok: true }));
+      bareApp.get('/bare', authorize({ roles: [ROLES.EMPLOYEE] }), (_req, res) => res.json({ ok: true }));
       bareApp.use(errorHandler);
 
       const res = await request(bareApp).get('/bare');

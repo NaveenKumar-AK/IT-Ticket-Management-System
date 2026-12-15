@@ -12,7 +12,10 @@ const {
   TECHNICIAN_NAMES,
   FIELD_LIMITS,
   TICKET_NUMBER,
+  HTTP_STATUS,
+  ERROR_CODES,
 } = require('../config/constants');
+const AppError = require('../utils/AppError');
 
 const { Schema } = mongoose;
 
@@ -87,6 +90,11 @@ const HistoryEntrySchema = new Schema(
       trim: true,
       default: null,
     },
+    method: {
+      type: String,
+      trim: true,
+      default: null,
+    },
     reason: {
       type: String,
       trim: true,
@@ -114,6 +122,7 @@ function snapshotHistory(entries = []) {
       at: entry.at ? new Date(entry.at).getTime() : null,
       from: entry.from ?? null,
       to: entry.to ?? null,
+      method: entry.method ?? null,
       reason: entry.reason ?? null,
     })
   );
@@ -121,6 +130,16 @@ function snapshotHistory(entries = []) {
 
 const TicketSchema = new Schema(
   {
+    sequence: {
+      type: Number,
+      required: [true, 'Sequence number is required'],
+      unique: true,
+      min: [1, 'Sequence must be a positive integer'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'Sequence must be an integer',
+      },
+    },
     ticketNumber: {
       type: String,
       required: [true, 'Ticket number is required'],
@@ -257,7 +276,7 @@ const TicketSchema = new Schema(
   }
 );
 
-// Required indexes (single-field, compound, and text search)
+// Required indexes (sequence & ticketNumber unique via field definition, plus operational indexes)
 TicketSchema.index({ status: 1 });
 TicketSchema.index({ assignee: 1 });
 TicketSchema.index({ createdAt: -1 });
@@ -278,68 +297,83 @@ TicketSchema.virtual('ageMs').get(function getAgeMs() {
 });
 
 /**
- * Generates the next sequential ticket number (e.g. IT-0001) without a counters collection.
- * Uses numeric suffix extraction from existing documents so ordering holds past IT-9999.
- * @returns {Promise<string>}
+ * Formats a positive integer sequence into IT-XXXX format.
+ * @param {number} sequence - Positive integer sequence.
+ * @returns {string}
  */
-TicketSchema.statics.generateNextTicketNumber = async function generateNextTicketNumber() {
-  const prefixLength = TICKET_NUMBER.PREFIX.length;
-  const pattern = new RegExp(`^${TICKET_NUMBER.PREFIX}\\d+$`);
-
-  const latest = await this.aggregate([
-    { $match: { ticketNumber: pattern } },
-    {
-      $project: {
-        num: {
-          $convert: {
-            input: { $substrBytes: ['$ticketNumber', prefixLength, 20] },
-            to: 'int',
-            onError: 0,
-            onNull: 0,
-          },
-        },
-      },
-    },
-    { $sort: { num: -1 } },
-    { $limit: 1 },
-  ]);
-
-  const maxNumber = latest.length > 0 ? latest[0].num : 0;
-  const nextNumber = maxNumber + 1;
-  return `${TICKET_NUMBER.PREFIX}${String(nextNumber).padStart(TICKET_NUMBER.PAD_LENGTH, '0')}`;
+TicketSchema.statics.formatTicketNumber = function formatTicketNumber(sequence) {
+  return `${TICKET_NUMBER.PREFIX}${String(sequence).padStart(TICKET_NUMBER.PAD_LENGTH, '0')}`;
 };
 
 /**
- * Creates a ticket with automatic sequential ticketNumber assignment and duplicate-key retry.
- * Handles concurrent inserts without a second MongoDB counters collection.
- * @param {object} payload - Ticket document fields.
+ * Computes the next sequence number via find-max + 1 without a second collection.
+ * @returns {Promise<number>}
+ */
+TicketSchema.statics.getNextSequence = async function getNextSequence() {
+  const latest = await this.findOne({ sequence: { $type: 'number' } }, { sequence: 1 })
+    .sort({ sequence: -1 })
+    .lean();
+
+  return (latest && Number.isInteger(latest.sequence) ? latest.sequence : 0) + 1;
+};
+
+/**
+ * Creates a ticket with sequential sequence + derived ticketNumber, retrying up to
+ * TICKET_NUMBER.MAX_RETRIES times on duplicate-key conflicts and recomputing
+ * the payload (including round-robin assignee) on each attempt.
+ * Throws 503 Service Unavailable if retries are exhausted.
+ * @param {object | ((sequence: number, ticketNumber: string) => object)} payloadOrBuilder
  * @returns {Promise<import('mongoose').Document>}
  */
-TicketSchema.statics.createWithSequentialNumber = async function createWithSequentialNumber(payload) {
-  for (let attempt = 1; attempt <= TICKET_NUMBER.MAX_RETRIES; attempt += 1) {
-    const ticketData = { ...payload };
-    if (!ticketData.ticketNumber) {
-      ticketData.ticketNumber = await this.generateNextTicketNumber();
-    }
+TicketSchema.statics.createWithSequentialNumber = async function createWithSequentialNumber(
+  payloadOrBuilder
+) {
+  const maxAttempts = TICKET_NUMBER.MAX_RETRIES + 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const sequence = await this.getNextSequence();
+    const ticketNumber = this.formatTicketNumber(sequence);
+    const basePayload =
+      typeof payloadOrBuilder === 'function'
+        ? payloadOrBuilder(sequence, ticketNumber)
+        : { ...payloadOrBuilder };
+
+    const doc = new this({
+      ...basePayload,
+      sequence,
+      ticketNumber,
+    });
 
     try {
-      const doc = new this(ticketData);
       return await doc.save();
     } catch (err) {
-      const isTicketNumberConflict =
+      const isSequenceOrNumberConflict =
         err &&
         err.code === 11000 &&
-        ((err.keyPattern && err.keyPattern.ticketNumber) ||
-          (err.message && err.message.includes('ticketNumber')));
+        ((err.keyPattern && (err.keyPattern.sequence || err.keyPattern.ticketNumber)) ||
+          (err.message &&
+            (err.message.includes('sequence') || err.message.includes('ticketNumber'))));
 
-      if (isTicketNumberConflict && attempt < TICKET_NUMBER.MAX_RETRIES) {
-        continue;
+      if (isSequenceOrNumberConflict) {
+        if (attempt < maxAttempts) {
+          continue;
+        }
+        throw new AppError(
+          HTTP_STATUS.SERVICE_UNAVAILABLE,
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          'Unable to allocate a unique ticket sequence after retries; please try again'
+        );
       }
+
       throw err;
     }
   }
 
-  throw new Error('Failed to generate a unique sequential ticket number after maximum retries');
+  throw new AppError(
+    HTTP_STATUS.SERVICE_UNAVAILABLE,
+    ERROR_CODES.SERVICE_UNAVAILABLE,
+    'Unable to allocate a unique ticket sequence; please try again'
+  );
 };
 
 /**
@@ -352,10 +386,15 @@ TicketSchema.methods.appendHistory = function appendHistory(entry) {
   return this.history[this.history.length - 1];
 };
 
-// Pre-validate hook: sequential ticketNumber fallback + conditional Resolved validation
+// Pre-validate hook: derive sequence/ticketNumber if omitted + conditional Resolved validation
 TicketSchema.pre('validate', async function preValidateTicket() {
-  if (this.isNew && !this.ticketNumber) {
-    this.ticketNumber = await this.constructor.generateNextTicketNumber();
+  if (this.isNew) {
+    if (this.sequence === undefined || this.sequence === null) {
+      this.sequence = await this.constructor.getNextSequence();
+    }
+    if (Number.isInteger(this.sequence) && this.sequence >= 1) {
+      this.ticketNumber = this.constructor.formatTicketNumber(this.sequence);
+    }
   }
 
   if (this.status === STATUSES.RESOLVED) {

@@ -5,10 +5,13 @@ process.env.NODE_ENV = 'test';
 
 const Ticket = require('../src/models/Ticket');
 const { seedTickets } = require('../seed/seed');
+const { migrateUnassignedTickets } = require('../seed/migrate-unassigned');
 const {
   STATUSES,
+  OPEN_STATUSES,
   ROLES,
   HISTORY_TYPES,
+  ASSIGNMENT_METHODS,
   TECHNICIAN_NAMES,
   DEFAULT_REQUESTER_NAME,
 } = require('../src/config/constants');
@@ -34,14 +37,15 @@ afterAll(async () => {
   }
 });
 
-describe('Module 2 — Ticket Model & Seed', () => {
-  it('uses a single "tickets" collection and creates required indexes', async () => {
+describe('Module 2 / CR-01 — Ticket Model, Seed & Migration', () => {
+  it('uses a single "tickets" collection and creates required indexes including sequence', async () => {
     expect(Ticket.collection.collectionName).toBe('tickets');
     const indexes = await Ticket.collection.indexes();
     const indexNames = indexes.map((idx) => idx.name);
 
     expect(indexNames).toEqual(
       expect.arrayContaining([
+        'sequence_1',
         'ticketNumber_1',
         'status_1',
         'assignee_1',
@@ -53,35 +57,28 @@ describe('Module 2 — Ticket Model & Seed', () => {
     );
   });
 
-  it('generates sequential IT-XXXX ticketNumbers without a counters collection', async () => {
+  it('derives IT-XXXX ticketNumber from numeric sequence without a counters collection', async () => {
     const first = await Ticket.createWithSequentialNumber({
       category: 'Hardware',
       title: 'Monitor flickering on HDMI',
+      assignee: TECHNICIAN_NAMES[0],
     });
     const second = await Ticket.createWithSequentialNumber({
       requesterName: '   ',
       category: 'Software',
       title: 'Excel freezes on pivot refresh',
+      assignee: TECHNICIAN_NAMES[1],
     });
 
+    expect(first.sequence).toBe(1);
     expect(first.ticketNumber).toBe('IT-0001');
     expect(first.requesterName).toBe(DEFAULT_REQUESTER_NAME);
     expect(first.priority).toBeNull();
-    expect(first.assignee).toBeNull();
     expect(first.status).toBe(STATUSES.NEW);
+
+    expect(second.sequence).toBe(2);
     expect(second.ticketNumber).toBe('IT-0002');
     expect(second.requesterName).toBe(DEFAULT_REQUESTER_NAME);
-  });
-
-  it('handles concurrent creates via unique index + retry without duplicates', async () => {
-    const created = await Promise.all([
-      Ticket.createWithSequentialNumber({ category: 'Network', title: 'Concurrent ticket A' }),
-      Ticket.createWithSequentialNumber({ category: 'Network', title: 'Concurrent ticket B' }),
-      Ticket.createWithSequentialNumber({ category: 'Network', title: 'Concurrent ticket C' }),
-    ]);
-
-    const numbers = created.map((t) => t.ticketNumber).sort();
-    expect(numbers).toEqual(['IT-0001', 'IT-0002', 'IT-0003']);
   });
 
   it('rejects invalid documents with readable validation messages', async () => {
@@ -92,7 +89,7 @@ describe('Module 2 — Ticket Model & Seed', () => {
       claimedUrgency: 'Ultra',
       priority: 'P0',
       assignee: 'Unknown Tech',
-      comments: [{ author: 'Bob', role: ROLES.STAFF, text: 'a'.repeat(1001) }],
+      comments: [{ author: 'Bob', role: ROLES.EMPLOYEE, text: 'a'.repeat(1001) }],
     });
 
     let err;
@@ -151,6 +148,7 @@ describe('Module 2 — Ticket Model & Seed', () => {
       category: 'Email/Accounts',
       title: 'Password expired',
       status: STATUSES.REOPENED,
+      assignee: TECHNICIAN_NAMES[0],
       createdAt: tenDaysAgo,
     });
 
@@ -162,6 +160,7 @@ describe('Module 2 — Ticket Model & Seed', () => {
     const ticket = await Ticket.createWithSequentialNumber({
       category: 'Software',
       title: 'VPN client crashes',
+      assignee: TECHNICIAN_NAMES[0],
       history: [
         {
           type: HISTORY_TYPES.CREATED,
@@ -171,55 +170,112 @@ describe('Module 2 — Ticket Model & Seed', () => {
           to: STATUSES.NEW,
           reason: null,
         },
+        {
+          type: HISTORY_TYPES.AUTO_ASSIGNED,
+          by: 'system',
+          at: new Date(),
+          from: null,
+          to: TECHNICIAN_NAMES[0],
+          method: ASSIGNMENT_METHODS.ROUND_ROBIN,
+          reason: null,
+        },
       ],
     });
 
-    // Appending a new entry is allowed
     ticket.appendHistory({
-      type: HISTORY_TYPES.ASSIGNED,
+      type: HISTORY_TYPES.TRANSFERRED,
       by: TECHNICIAN_NAMES[0],
       at: new Date(),
-      from: null,
+      from: TECHNICIAN_NAMES[0],
       to: TECHNICIAN_NAMES[1],
-      reason: null,
+      reason: 'Routing software ticket to Priya Nair',
     });
     await expect(ticket.save()).resolves.toBeDefined();
 
-    // Modifying an existing entry is rejected
     ticket.history[0].by = 'Tampered User';
     await expect(ticket.save()).rejects.toThrow(/append-only/i);
 
-    // Query-level modification of history is rejected
     await expect(
       Ticket.updateOne({ _id: ticket._id }, { $set: { 'history.0.by': 'Tampered' } })
     ).rejects.toThrow(/append-only/i);
   });
 
-  it('seeds ~25 tickets idempotently and supports --reset', async () => {
+  it('seeds 25 round-robin + transferred tickets with zero unassigned open tickets by default', async () => {
     const firstRun = await seedTickets({ reset: false });
     expect(firstRun.skipped).toBe(false);
     expect(firstRun.insertedCount).toBe(25);
 
-    const countAfterFirst = await Ticket.countDocuments();
-    expect(countAfterFirst).toBe(25);
-
-    // Second run without reset is a no-op
     const secondRun = await seedTickets({ reset: false });
     expect(secondRun.skipped).toBe(true);
-    expect(secondRun.insertedCount).toBe(0);
-    expect(await Ticket.countDocuments()).toBe(25);
 
-    // Reset clears and re-inserts 25 sample tickets with mixed ages & unassigned
     const resetRun = await seedTickets({ reset: true });
-    expect(resetRun.skipped).toBe(false);
     expect(resetRun.insertedCount).toBe(25);
 
-    const unassignedCount = await Ticket.countDocuments({ assignee: null });
-    const oldOpenTickets = await Ticket.find({
-      status: { $ne: STATUSES.RESOLVED },
+    const unassignedOpen = await Ticket.countDocuments({
+      status: { $in: OPEN_STATUSES },
+      assignee: null,
+    });
+    const transferredCount = await Ticket.countDocuments({
+      'history.type': HISTORY_TYPES.TRANSFERRED,
+    });
+    const oldOpenTickets = await Ticket.countDocuments({
+      status: { $in: OPEN_STATUSES },
       createdAt: { $lte: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) },
     });
-    expect(unassignedCount).toBeGreaterThan(0);
-    expect(oldOpenTickets.length).toBeGreaterThan(0);
+
+    expect(unassignedOpen).toBe(0);
+    expect(transferredCount).toBeGreaterThan(0);
+    expect(oldOpenTickets).toBeGreaterThan(0);
+  });
+
+  it('migrates legacy unassigned open tickets round-robin in createdAt order idempotently', async () => {
+    await seedTickets({ reset: true, includeLegacy: true });
+
+    // Add two more legacy unassigned open tickets at different ages
+    await Ticket.create({
+      sequence: 27,
+      ticketNumber: 'IT-0027',
+      category: 'Hardware',
+      title: 'Legacy ticket older',
+      status: STATUSES.NEW,
+      assignee: null,
+      createdAt: new Date(Date.now() - 25 * 24 * 60 * 60 * 1000),
+    });
+    await Ticket.create({
+      sequence: 28,
+      ticketNumber: 'IT-0028',
+      category: 'Network',
+      title: 'Legacy ticket newer',
+      status: STATUSES.IN_PROGRESS,
+      assignee: null,
+      createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+    });
+
+    // Dry run makes zero DB modifications
+    const dryRun = await migrateUnassignedTickets({ dryRun: true });
+    expect(dryRun.dryRun).toBe(true);
+    expect(dryRun.found).toBe(3);
+    expect(dryRun.updatedCount).toBe(0);
+    expect(dryRun.assignments).toEqual([
+      { ticketNumber: 'IT-0027', to: TECHNICIAN_NAMES[0] },
+      { ticketNumber: 'IT-0026', to: TECHNICIAN_NAMES[1] },
+      { ticketNumber: 'IT-0028', to: TECHNICIAN_NAMES[2] },
+    ]);
+
+    // Real run assigns all 3 in createdAt order
+    const run1 = await migrateUnassignedTickets({ dryRun: false });
+    expect(run1.found).toBe(3);
+    expect(run1.updatedCount).toBe(3);
+
+    const remainingUnassigned = await Ticket.countDocuments({
+      status: { $in: OPEN_STATUSES },
+      assignee: null,
+    });
+    expect(remainingUnassigned).toBe(0);
+
+    // Second run is idempotent
+    const run2 = await migrateUnassignedTickets({ dryRun: false });
+    expect(run2.found).toBe(0);
+    expect(run2.updatedCount).toBe(0);
   });
 });

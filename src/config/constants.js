@@ -35,14 +35,18 @@ const OPEN_STATUSES = Object.freeze([
 
 const HISTORY_TYPES = Object.freeze({
   CREATED: 'created',
-  ASSIGNED: 'assigned',
-  REASSIGNED: 'reassigned',
+  AUTO_ASSIGNED: 'auto_assigned',
+  TRANSFERRED: 'transferred',
   STATUS_CHANGED: 'status_changed',
   PRIORITY_CHANGED: 'priority_changed',
   COMMENTED: 'commented',
 });
 
 const HISTORY_TYPE_LIST = Object.freeze(Object.values(HISTORY_TYPES));
+
+const ASSIGNMENT_METHODS = Object.freeze({
+  ROUND_ROBIN: 'round_robin',
+});
 
 const DEFAULT_REQUESTER_NAME = 'Anonymous';
 
@@ -58,7 +62,7 @@ const STATUS_TRANSITIONS = Object.freeze({
 });
 
 const ROLES = Object.freeze({
-  STAFF: 'staff',
+  EMPLOYEE: 'employee',
   TECHNICIAN: 'technician',
 });
 
@@ -66,7 +70,7 @@ const ROLE_LIST = Object.freeze(Object.values(ROLES));
 
 /**
  * Three seeded IT technicians. Exactly one is flagged isManager: true
- * (manager = technician permissions + dashboard access + assign others / reassign).
+ * (manager = technician permissions + dashboard access + can transfer any ticket).
  */
 const TECHNICIANS = Object.freeze([
   Object.freeze({
@@ -94,11 +98,18 @@ const TECHNICIAN_NAMES = Object.freeze(TECHNICIANS.map((tech) => tech.name));
 const PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 
+const TRANSFER_NOTE = Object.freeze({
+  MIN: 10,
+  MAX: 500,
+});
+
 const FIELD_LIMITS = Object.freeze({
   TITLE_MAX: 100,
   DESCRIPTION_MAX: 2000,
   NOTES_MIN: 10,
   NOTES_MAX: 1000,
+  TRANSFER_NOTE_MIN: TRANSFER_NOTE.MIN,
+  TRANSFER_NOTE_MAX: TRANSFER_NOTE.MAX,
   COMMENT_MIN: 1,
   COMMENT_MAX: 1000,
   USER_NAME_MAX: 80,
@@ -127,6 +138,7 @@ const HTTP_STATUS = Object.freeze({
   CONFLICT: 409,
   TOO_MANY_REQUESTS: 429,
   INTERNAL_SERVER_ERROR: 500,
+  SERVICE_UNAVAILABLE: 503,
 });
 
 const ERROR_CODES = Object.freeze({
@@ -139,6 +151,7 @@ const ERROR_CODES = Object.freeze({
   INVALID_TRANSITION: 'INVALID_STATUS_TRANSITION',
   RATE_LIMITED: 'RATE_LIMITED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
+  SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
 });
 
 module.exports = {
@@ -151,6 +164,7 @@ module.exports = {
   STATUS_TRANSITIONS,
   HISTORY_TYPES,
   HISTORY_TYPE_LIST,
+  ASSIGNMENT_METHODS,
   DEFAULT_REQUESTER_NAME,
   ROLES,
   ROLE_LIST,
@@ -158,6 +172,7 @@ module.exports = {
   TECHNICIAN_NAMES,
   PAGE_SIZE,
   MAX_PAGE_SIZE,
+  TRANSFER_NOTE,
   FIELD_LIMITS,
   TICKET_NUMBER,
   UNASSIGNED_FILTER,

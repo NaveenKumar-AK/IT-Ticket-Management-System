@@ -1,9 +1,9 @@
 (function initHelpdeskShell() {
   const STORAGE_KEY = 'it_helpdesk_identity_v1';
-  const DEFAULT_STAFF_NAME = 'Jordan Lee';
+  const DEFAULT_EMPLOYEE_NAME = 'Jordan Lee';
 
   const signInAsSelect = document.getElementById('signInAsSelect');
-  const staffWrapper = document.getElementById('staffNameWrapper');
+  const employeeWrapper = document.getElementById('employeeNameWrapper');
   const nameInput = document.getElementById('identityNameInput');
   const badge = document.getElementById('identityBadge');
   const summaryEl = document.getElementById('identitySummary');
@@ -19,9 +19,9 @@
         const parsed = JSON.parse(raw);
         if (parsed && parsed.role && parsed.name) {
           return {
-            role: parsed.role === 'technician' ? 'technician' : 'staff',
+            role: parsed.role === 'technician' ? 'technician' : 'employee',
             name: String(parsed.name),
-            staffName: parsed.staffName ? String(parsed.staffName) : DEFAULT_STAFF_NAME,
+            employeeName: parsed.employeeName ? String(parsed.employeeName) : DEFAULT_EMPLOYEE_NAME,
             isManager: Boolean(parsed.isManager),
           };
         }
@@ -30,9 +30,9 @@
       // Ignore storage read issues
     }
     return {
-      role: 'staff',
-      name: DEFAULT_STAFF_NAME,
-      staffName: DEFAULT_STAFF_NAME,
+      role: 'employee',
+      name: DEFAULT_EMPLOYEE_NAME,
+      employeeName: DEFAULT_EMPLOYEE_NAME,
       isManager: false,
     };
   }
@@ -51,25 +51,25 @@
     const selectedOption = signInAsSelect.options[signInAsSelect.selectedIndex];
     const isTech = Boolean(selectedOption && selectedOption.getAttribute('data-role') === 'technician');
 
-    if (staffWrapper) {
-      staffWrapper.classList.toggle('is-hidden', isTech);
+    if (employeeWrapper) {
+      employeeWrapper.classList.toggle('is-hidden', isTech);
     }
 
     const stored = loadIdentity();
-    const staffName = nameInput
-      ? nameInput.value.trim() || DEFAULT_STAFF_NAME
-      : stored.staffName || DEFAULT_STAFF_NAME;
+    const employeeName = nameInput
+      ? nameInput.value.trim() || DEFAULT_EMPLOYEE_NAME
+      : stored.employeeName || DEFAULT_EMPLOYEE_NAME;
 
     const activeName = isTech
       ? selectedOption.getAttribute('data-name') || ''
-      : staffName;
+      : employeeName;
 
     const isManager = isTech && selectedOption.getAttribute('data-manager') === 'true';
-    const role = isTech ? 'technician' : 'staff';
+    const role = isTech ? 'technician' : 'employee';
 
     if (badge) {
       if (!isTech) {
-        badge.textContent = 'Staff';
+        badge.textContent = 'Employee';
       } else {
         badge.textContent = isManager ? 'Manager' : 'Technician';
       }
@@ -80,14 +80,14 @@
     }
 
     if (summaryEl) {
-      const roleLabel = !isTech ? 'Staff' : isManager ? 'Technician · Manager' : 'Technician';
+      const roleLabel = !isTech ? 'Employee' : isManager ? 'Technician · Manager' : 'Technician';
       summaryEl.textContent = `${activeName} (${roleLabel})`;
     }
 
     const identity = {
       role,
       name: activeName,
-      staffName,
+      employeeName,
       isManager,
     };
 
@@ -102,15 +102,16 @@
   if (signInAsSelect) {
     const initial = loadIdentity();
     if (nameInput) {
-      nameInput.value = initial.staffName || (initial.role === 'staff' ? initial.name : DEFAULT_STAFF_NAME);
+      nameInput.value =
+        initial.employeeName || (initial.role === 'employee' ? initial.name : DEFAULT_EMPLOYEE_NAME);
     }
 
     if (initial.role === 'technician') {
       const techValue = `tech:${initial.name}`;
       const hasMatch = Array.from(signInAsSelect.options).some((opt) => opt.value === techValue);
-      signInAsSelect.value = hasMatch ? techValue : 'staff';
+      signInAsSelect.value = hasMatch ? techValue : 'employee';
     } else {
-      signInAsSelect.value = 'staff';
+      signInAsSelect.value = 'employee';
     }
 
     signInAsSelect.addEventListener('change', () => syncUI(true));

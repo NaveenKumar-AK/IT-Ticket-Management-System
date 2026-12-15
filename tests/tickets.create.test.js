@@ -10,7 +10,9 @@ const {
   ROLES,
   STATUSES,
   HISTORY_TYPES,
+  ASSIGNMENT_METHODS,
   TECHNICIANS,
+  TECHNICIAN_NAMES,
   HEADERS,
   HTTP_STATUS,
   ERROR_CODES,
@@ -28,6 +30,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  jest.restoreAllMocks();
   await Ticket.deleteMany({});
 });
 
@@ -38,10 +41,10 @@ afterAll(async () => {
   }
 });
 
-describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
-  const staffHeaders = {
+describe('Module 4 / CR-01 — Raise Ticket & Round-Robin Auto-Assignment', () => {
+  const employeeHeaders = {
     [HEADERS.USER_NAME]: 'Jordan Lee',
-    [HEADERS.USER_ROLE]: ROLES.STAFF,
+    [HEADERS.USER_ROLE]: ROLES.EMPLOYEE,
   };
 
   const techHeaders = {
@@ -49,19 +52,19 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
     [HEADERS.USER_ROLE]: ROLES.TECHNICIAN,
   };
 
-  it('renders GET /raise EJS page cleanly', async () => {
+  it('renders GET /raise EJS page without assignee input and with round-robin copy', async () => {
     const res = await request(app).get('/raise');
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.headers['content-type']).toMatch(/text\/html/);
     expect(res.text).toContain('raiseTicketForm');
-    expect(res.text).toContain('Email/Accounts');
-    expect(res.text).toContain('/js/raise.js');
+    expect(res.text).toContain('was assigned to');
+    expect(res.text).not.toContain('name="assignee"');
   });
 
-  it('creates a ticket for staff with server-enforced defaults, sequential number, and created history', async () => {
+  it('creates a ticket for an employee, auto-assigns round-robin, and logs created + auto_assigned', async () => {
     const res = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         requesterName: 'Jordan Lee',
         category: 'Network',
@@ -71,11 +74,12 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
         unknownField: 'should-be-stripped',
         status: STATUSES.RESOLVED,
         priority: 'Critical',
-        assignee: TECHNICIANS[0].name,
+        assignee: TECHNICIANS[2].name,
       });
 
     expect(res.status).toBe(HTTP_STATUS.CREATED);
     expect(res.body.ticket).toBeDefined();
+    expect(res.body.ticket.sequence).toBe(1);
     expect(res.body.ticket.ticketNumber).toBe('IT-0001');
     expect(res.body.ticket.requesterName).toBe('Jordan Lee');
     expect(res.body.ticket.category).toBe('Network');
@@ -83,9 +87,9 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
     expect(res.body.ticket.claimedUrgency).toBe('High');
     expect(res.body.ticket.status).toBe(STATUSES.NEW);
     expect(res.body.ticket.priority).toBeNull();
-    expect(res.body.ticket.assignee).toBeNull();
+    expect(res.body.ticket.assignee).toBe(TECHNICIAN_NAMES[0]);
     expect(res.body.ticket.unknownField).toBeUndefined();
-    expect(res.body.ticket.history).toHaveLength(1);
+    expect(res.body.ticket.history).toHaveLength(2);
     expect(res.body.ticket.history[0]).toMatchObject({
       type: HISTORY_TYPES.CREATED,
       by: 'Jordan Lee',
@@ -93,6 +97,83 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
       to: STATUSES.NEW,
       reason: null,
     });
+    expect(res.body.ticket.history[1]).toMatchObject({
+      type: HISTORY_TYPES.AUTO_ASSIGNED,
+      to: TECHNICIAN_NAMES[0],
+      method: ASSIGNMENT_METHODS.ROUND_ROBIN,
+    });
+  });
+
+  it('assigns 7 sequential creations in strict round-robin T1, T2, T3, T1, T2, T3, T1', async () => {
+    const assignees = [];
+    const sequences = [];
+
+    for (let i = 1; i <= 7; i += 1) {
+      const res = await request(app)
+        .post('/api/tickets')
+        .set(employeeHeaders)
+        .send({
+          category: 'Software',
+          title: `Sequential ticket ${i}`,
+        });
+
+      expect(res.status).toBe(HTTP_STATUS.CREATED);
+      assignees.push(res.body.ticket.assignee);
+      sequences.push(res.body.ticket.sequence);
+    }
+
+    const [t1, t2, t3] = TECHNICIAN_NAMES;
+    expect(sequences).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(assignees).toEqual([t1, t2, t3, t1, t2, t3, t1]);
+  });
+
+  it('handles 20 concurrent creations with unique sequences and even spread (difference <= 1)', async () => {
+    const requests = Array.from({ length: 20 }, (_, i) =>
+      request(app)
+        .post('/api/tickets')
+        .set(employeeHeaders)
+        .send({
+          category: 'Hardware',
+          title: `Concurrent burst ticket ${i + 1}`,
+        })
+    );
+
+    const responses = await Promise.all(requests);
+    responses.forEach((res) => expect(res.status).toBe(HTTP_STATUS.CREATED));
+
+    const sequences = responses.map((res) => res.body.ticket.sequence).sort((a, b) => a - b);
+    expect(sequences).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+
+    const counts = new Map(TECHNICIAN_NAMES.map((name) => [name, 0]));
+    responses.forEach((res) => {
+      const name = res.body.ticket.assignee;
+      counts.set(name, (counts.get(name) || 0) + 1);
+    });
+
+    const values = Array.from(counts.values());
+    expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
+    expect(values.reduce((sum, n) => sum + n, 0)).toBe(20);
+  });
+
+  it('retries duplicate-key conflict recomputing sequence & assignee, returning 503 after 5 retries', async () => {
+    const dupErr = Object.assign(new Error('E11000 duplicate key error collection: tickets index: sequence_1'), {
+      code: 11000,
+      keyPattern: { sequence: 1 },
+    });
+
+    const saveSpy = jest.spyOn(Ticket.prototype, 'save').mockRejectedValue(dupErr);
+
+    const res = await request(app)
+      .post('/api/tickets')
+      .set(employeeHeaders)
+      .send({
+        category: 'Network',
+        title: 'Duplicate key exhaustion test',
+      });
+
+    expect(saveSpy).toHaveBeenCalledTimes(6);
+    expect(res.status).toBe(HTTP_STATUS.SERVICE_UNAVAILABLE);
+    expect(res.body.error.code).toBe(ERROR_CODES.SERVICE_UNAVAILABLE);
   });
 
   it('allows a technician to raise a ticket and defaults blank requesterName to Anonymous', async () => {
@@ -109,13 +190,14 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
     expect(res.body.ticket.ticketNumber).toBe('IT-0001');
     expect(res.body.ticket.requesterName).toBe(DEFAULT_REQUESTER_NAME);
     expect(res.body.ticket.claimedUrgency).toBe('Medium');
+    expect(res.body.ticket.assignee).toBe(TECHNICIAN_NAMES[0]);
     expect(res.body.ticket.history[0].by).toBe(TECHNICIANS[1].name);
   });
 
   it('rejects missing title with 400 validation error', async () => {
     const res = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         category: 'Software',
         description: 'Cannot open Slack',
@@ -131,7 +213,7 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
   it('rejects invalid category with 400 validation error', async () => {
     const res = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         category: 'Facilities',
         title: 'Broken chair',
@@ -147,7 +229,7 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
   it('rejects oversize description (> 2000 chars) with 400 validation error', async () => {
     const res = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         category: 'Other',
         title: 'Long description test',
@@ -164,7 +246,7 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
   it('sanitises HTML/script injection and rejects pure script payloads', async () => {
     const sanitizedRes = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         category: 'Software',
         title: '<script>alert(1)</script>Outlook crashes on launch',
@@ -177,7 +259,7 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
 
     const pureScriptRes = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         category: 'Software',
         title: '<script>alert("xss")</script>',
@@ -190,7 +272,7 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
   it('blocks NoSQL operator injection ($-keys)', async () => {
     const operatorInField = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         category: 'Hardware',
         title: { $gt: '' },
@@ -201,7 +283,7 @@ describe('Module 4 — Raise Ticket (POST /api/tickets & GET /raise)', () => {
 
     const operatorTopLevel = await request(app)
       .post('/api/tickets')
-      .set(staffHeaders)
+      .set(employeeHeaders)
       .send({
         category: 'Printer',
         title: 'Printer jam on floor 2',

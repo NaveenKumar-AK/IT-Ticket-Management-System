@@ -15,7 +15,7 @@ const TECHNICIAN_BY_NAME = new Map(
 
 /**
  * Auth-lite middleware reading x-user-name and x-user-role headers.
- * Validates role in {staff, technician}, verifies technician names against the
+ * Validates role in {employee, technician}, verifies technician names against the
  * seeded roster, and attaches req.user = { name, role, isManager }.
  * Rejects missing or invalid identities with HTTP 401.
  */
@@ -78,7 +78,7 @@ function identityMiddleware(req, res, next) {
 
   req.user = Object.freeze({
     name,
-    role: ROLES.STAFF,
+    role: ROLES.EMPLOYEE,
     isManager: false,
   });
 

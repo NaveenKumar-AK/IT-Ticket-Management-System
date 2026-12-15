@@ -4,9 +4,7 @@ const ACTIONS = Object.freeze({
   RAISE: 'raise',
   VIEW: 'view',
   COMMENT: 'comment',
-  SELF_ASSIGN: 'self-assign',
-  ASSIGN_OTHERS: 'assign-others',
-  REASSIGN: 'reassign',
+  TRANSFER: 'transfer',
   CHANGE_STATUS: 'change-status',
   SET_PRIORITY: 'set-priority',
   DASHBOARD: 'dashboard',
@@ -18,34 +16,24 @@ const ACTIONS = Object.freeze({
  */
 const PERMISSIONS = Object.freeze({
   [ACTIONS.RAISE]: Object.freeze({
-    roles: Object.freeze([ROLES.STAFF, ROLES.TECHNICIAN]),
+    roles: Object.freeze([ROLES.EMPLOYEE, ROLES.TECHNICIAN]),
     managerOnly: false,
-    description: 'Raise a new helpdesk ticket',
+    description: 'Raise a new helpdesk ticket (auto-assigned round-robin)',
   }),
   [ACTIONS.VIEW]: Object.freeze({
-    roles: Object.freeze([ROLES.STAFF, ROLES.TECHNICIAN]),
+    roles: Object.freeze([ROLES.EMPLOYEE, ROLES.TECHNICIAN]),
     managerOnly: false,
     description: 'View ticket list and ticket details',
   }),
   [ACTIONS.COMMENT]: Object.freeze({
-    roles: Object.freeze([ROLES.STAFF, ROLES.TECHNICIAN]),
+    roles: Object.freeze([ROLES.EMPLOYEE, ROLES.TECHNICIAN]),
     managerOnly: false,
     description: 'Add a comment to a ticket',
   }),
-  [ACTIONS.SELF_ASSIGN]: Object.freeze({
+  [ACTIONS.TRANSFER]: Object.freeze({
     roles: Object.freeze([ROLES.TECHNICIAN]),
     managerOnly: false,
-    description: 'Assign an unassigned ticket to oneself',
-  }),
-  [ACTIONS.ASSIGN_OTHERS]: Object.freeze({
-    roles: Object.freeze([ROLES.TECHNICIAN]),
-    managerOnly: true,
-    description: 'Assign an unassigned ticket to any technician',
-  }),
-  [ACTIONS.REASSIGN]: Object.freeze({
-    roles: Object.freeze([ROLES.TECHNICIAN]),
-    managerOnly: true,
-    description: 'Reassign an already assigned ticket to another technician (reason required)',
+    description: 'Transfer an open ticket to another technician with a required note (current assignee or manager)',
   }),
   [ACTIONS.CHANGE_STATUS]: Object.freeze({
     roles: Object.freeze([ROLES.TECHNICIAN]),

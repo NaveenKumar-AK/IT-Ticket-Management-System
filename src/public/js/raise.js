@@ -19,6 +19,7 @@
   const submitBtnLabel = document.getElementById('submitBtnLabel');
 
   const createdTicketNumber = document.getElementById('createdTicketNumber');
+  const createdTicketAssignee = document.getElementById('createdTicketAssignee');
   const createdTicketTitle = document.getElementById('createdTicketTitle');
   const createdTicketCategory = document.getElementById('createdTicketCategory');
   const createdTicketUrgency = document.getElementById('createdTicketUrgency');
@@ -133,6 +134,7 @@
 
   function showSuccessScreen(ticket) {
     if (createdTicketNumber) createdTicketNumber.textContent = ticket.ticketNumber;
+    if (createdTicketAssignee) createdTicketAssignee.textContent = ticket.assignee || 'IT Technician';
     if (createdTicketTitle) createdTicketTitle.textContent = ticket.title;
     if (createdTicketCategory) createdTicketCategory.textContent = ticket.category;
     if (createdTicketUrgency) createdTicketUrgency.textContent = ticket.claimedUrgency;

@@ -2,6 +2,8 @@ const { z } = require('zod');
 const {
   CATEGORIES,
   URGENCY_LEVELS,
+  TECHNICIAN_NAMES,
+  TRANSFER_NOTE,
   FIELD_LIMITS,
   HTTP_STATUS,
   ERROR_CODES,
@@ -46,6 +48,23 @@ const createTicketSchema = z.object({
     .default('Medium'),
 });
 
+const transferTicketSchema = z.object({
+  toTechnician: z.enum(TECHNICIAN_NAMES, {
+    error: `Target technician must be one of: ${TECHNICIAN_NAMES.join(', ')}`,
+  }),
+  note: z
+    .string({ error: 'Transfer note is required' })
+    .trim()
+    .min(
+      TRANSFER_NOTE.MIN,
+      `Transfer note must be at least ${TRANSFER_NOTE.MIN} characters`
+    )
+    .max(
+      TRANSFER_NOTE.MAX,
+      `Transfer note cannot exceed ${TRANSFER_NOTE.MAX} characters`
+    ),
+});
+
 /**
  * Sanitises req[target] against NoSQL operator injection and HTML/script injection,
  * validates against a Zod schema (stripping unknown fields), and forwards
@@ -84,4 +103,5 @@ function validate(schema, target = 'body') {
 module.exports = {
   validate,
   createTicketSchema,
+  transferTicketSchema,
 };

@@ -1,7 +1,7 @@
 const express = require('express');
 const identityMiddleware = require('../middleware/identity');
 const authorize = require('../middleware/authorize');
-const { validate, createTicketSchema } = require('../middleware/validate');
+const { validate, createTicketSchema, transferTicketSchema } = require('../middleware/validate');
 const { ACTIONS } = require('../config/permissions');
 const ticketController = require('../controllers/ticketController');
 
@@ -13,6 +13,14 @@ router.post(
   authorize.forAction(ACTIONS.RAISE),
   validate(createTicketSchema),
   ticketController.create
+);
+
+router.patch(
+  '/:id/transfer',
+  identityMiddleware,
+  authorize.forAction(ACTIONS.TRANSFER),
+  validate(transferTicketSchema),
+  ticketController.transfer
 );
 
 module.exports = router;

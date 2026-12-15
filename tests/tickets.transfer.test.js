@@ -1,0 +1,272 @@
+const mongoose = require('mongoose');
+const request = require('supertest');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+
+process.env.NODE_ENV = 'test';
+
+const app = require('../src/app');
+const Ticket = require('../src/models/Ticket');
+const {
+  ROLES,
+  STATUSES,
+  HISTORY_TYPES,
+  TECHNICIANS,
+  HEADERS,
+  HTTP_STATUS,
+  ERROR_CODES,
+} = require('../src/config/constants');
+
+const MANAGER = TECHNICIANS.find((t) => t.isManager);
+const NON_MANAGERS = TECHNICIANS.filter((t) => !t.isManager);
+const TECH_1 = TECHNICIANS[0];
+const TECH_2 = TECHNICIANS[1];
+const TECH_3 = TECHNICIANS[2];
+
+let mongoServer;
+
+jest.setTimeout(60000);
+
+beforeAll(async () => {
+  mongoServer = await MongoMemoryServer.create();
+  await mongoose.connect(mongoServer.getUri());
+  await Ticket.init();
+});
+
+afterEach(async () => {
+  jest.restoreAllMocks();
+  await Ticket.deleteMany({});
+});
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  if (mongoServer) {
+    await mongoServer.stop();
+  }
+});
+
+describe('CR-01 — Ticket Transfer (PATCH /api/tickets/:id/transfer)', () => {
+  function headersFor(user) {
+    return {
+      [HEADERS.USER_NAME]: user.name,
+      [HEADERS.USER_ROLE]: user.role || ROLES.TECHNICIAN,
+    };
+  }
+
+  async function createTicketWithAssignee(targetTechName, status = STATUSES.NEW) {
+    const payload = {
+      category: 'Hardware',
+      title: 'Workstation dock intermittent',
+      status,
+      assignee: targetTechName,
+      history: [
+        {
+          type: HISTORY_TYPES.CREATED,
+          by: 'Jordan Lee',
+          at: new Date(),
+          from: null,
+          to: STATUSES.NEW,
+        },
+      ],
+    };
+
+    if (status === STATUSES.RESOLVED) {
+      payload.resolutionNote = 'Replaced faulty USB-C docking station and tested.';
+      payload.resolvedAt = new Date();
+    }
+
+    return Ticket.createWithSequentialNumber(payload);
+  }
+
+  it('transfers an open ticket when requested by the current assignee with a valid note', async () => {
+    const ticket = await createTicketWithAssignee(TECH_2.name, STATUSES.IN_PROGRESS);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_2))
+      .send({
+        toTechnician: TECH_3.name,
+        note: 'Requires physical hardware bench testing at office.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.OK);
+    expect(res.body.ticket.assignee).toBe(TECH_3.name);
+    expect(res.body.ticket.status).toBe(STATUSES.IN_PROGRESS);
+
+    const lastHistory = res.body.ticket.history[res.body.ticket.history.length - 1];
+    expect(lastHistory).toMatchObject({
+      type: HISTORY_TYPES.TRANSFERRED,
+      by: TECH_2.name,
+      from: TECH_2.name,
+      to: TECH_3.name,
+      reason: 'Requires physical hardware bench testing at office.',
+    });
+  });
+
+  it('rejects missing note and short note (< 10 chars) with 400 validation error', async () => {
+    const ticket = await createTicketWithAssignee(TECH_2.name);
+
+    const missingNoteRes = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_2))
+      .send({ toTechnician: TECH_3.name });
+
+    expect(missingNoteRes.status).toBe(HTTP_STATUS.BAD_REQUEST);
+    expect(missingNoteRes.body.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+
+    const shortNoteRes = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_2))
+      .send({ toTechnician: TECH_3.name, note: 'too short' });
+
+    expect(shortNoteRes.status).toBe(HTTP_STATUS.BAD_REQUEST);
+    expect(shortNoteRes.body.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+  });
+
+  it('rejects transfer by another non-manager technician with 403', async () => {
+    const owner = NON_MANAGERS[0];
+    const otherTech = NON_MANAGERS[1];
+    const ticket = await createTicketWithAssignee(owner.name);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(otherTech))
+      .send({
+        toTechnician: MANAGER.name,
+        note: 'Trying to steal someone else ticket.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
+    expect(res.body.error.code).toBe(ERROR_CODES.FORBIDDEN);
+    expect(res.body.error.message).toMatch(/current assignee/i);
+  });
+
+  it('allows the manager to transfer any open ticket regardless of current assignee', async () => {
+    const ticket = await createTicketWithAssignee(TECH_2.name);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(MANAGER))
+      .send({
+        toTechnician: TECH_3.name,
+        note: 'Rebalancing workload while Priya is out for training.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.OK);
+    expect(res.body.ticket.assignee).toBe(TECH_3.name);
+    const lastHistory = res.body.ticket.history[res.body.ticket.history.length - 1];
+    expect(lastHistory.by).toBe(MANAGER.name);
+    expect(lastHistory.from).toBe(TECH_2.name);
+    expect(lastHistory.to).toBe(TECH_3.name);
+  });
+
+  it('rejects transferring to the current assignee (self-transfer) with 409', async () => {
+    const ticket = await createTicketWithAssignee(TECH_2.name);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_2))
+      .send({
+        toTechnician: TECH_2.name,
+        note: 'Attempted transfer to myself with valid note.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.CONFLICT);
+    expect(res.body.error.code).toBe(ERROR_CODES.CONFLICT);
+  });
+
+  it('rejects invalid target technician with 400 validation error', async () => {
+    const ticket = await createTicketWithAssignee(TECH_2.name);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_2))
+      .send({
+        toTechnician: 'Nonexistent Tech',
+        note: 'Valid length transfer explanation.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.BAD_REQUEST);
+    expect(res.body.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+  });
+
+  it('rejects transferring a Resolved ticket with 409 "reopen the ticket first"', async () => {
+    const ticket = await createTicketWithAssignee(TECH_1.name, STATUSES.RESOLVED);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_1))
+      .send({
+        toTechnician: TECH_2.name,
+        note: 'Trying to transfer an already resolved ticket.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.CONFLICT);
+    expect(res.body.error.code).toBe(ERROR_CODES.CONFLICT);
+    expect(res.body.error.message).toMatch(/reopen the ticket first/i);
+  });
+
+  it('returns 403 when an employee attempts to transfer a ticket', async () => {
+    const ticket = await createTicketWithAssignee(TECH_1.name);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set({ [HEADERS.USER_NAME]: 'Jordan Lee', [HEADERS.USER_ROLE]: ROLES.EMPLOYEE })
+      .send({
+        toTechnician: TECH_2.name,
+        note: 'Employee attempting unauthorized transfer.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.FORBIDDEN);
+    expect(res.body.error.code).toBe(ERROR_CODES.FORBIDDEN);
+  });
+
+  it('returns 409 with the latest ticket on concurrent-transfer conflict', async () => {
+    const ticket = await createTicketWithAssignee(TECH_2.name);
+
+    const originalFindOneAndUpdate = Ticket.findOneAndUpdate.bind(Ticket);
+    jest.spyOn(Ticket, 'findOneAndUpdate').mockImplementationOnce(async () => {
+      await originalFindOneAndUpdate(
+        { _id: ticket._id },
+        {
+          $set: { assignee: TECH_3.name },
+          $push: {
+            history: {
+              type: HISTORY_TYPES.TRANSFERRED,
+              by: MANAGER.name,
+              at: new Date(),
+              from: TECH_2.name,
+              to: TECH_3.name,
+              reason: 'Manager transferred concurrently first.',
+            },
+          },
+        }
+      );
+      return null;
+    });
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/transfer`)
+      .set(headersFor(TECH_2))
+      .send({
+        toTechnician: TECH_1.name,
+        note: 'Concurrent transfer attempt by Priya Nair.',
+      });
+
+    expect(res.status).toBe(HTTP_STATUS.CONFLICT);
+    expect(res.body.error.code).toBe(ERROR_CODES.CONFLICT);
+    expect(res.body.error.details).toBeDefined();
+    expect(res.body.error.details.ticket).toBeDefined();
+    expect(res.body.error.details.ticket.assignee).toBe(TECH_3.name);
+  });
+
+  it('returns 404 for old removed PATCH /api/tickets/:id/assign route', async () => {
+    const ticket = await createTicketWithAssignee(TECH_1.name);
+
+    const res = await request(app)
+      .patch(`/api/tickets/${ticket._id}/assign`)
+      .set(headersFor(MANAGER))
+      .send({ assignee: TECH_2.name });
+
+    expect(res.status).toBe(HTTP_STATUS.NOT_FOUND);
+  });
+});
