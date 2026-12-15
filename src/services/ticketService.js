@@ -14,6 +14,7 @@ const {
   ASSIGNMENT_METHODS,
   TECHNICIANS,
   TECHNICIAN_NAMES,
+  PRIORITY_LEVELS,
   UNASSIGNED_FILTER,
   PAGE_SIZE,
   SORT_OPTIONS,
@@ -579,6 +580,183 @@ async function changeTicketStatus(ticketId, { status, resolutionNote, reason }, 
   return enrichTicketReadModel(updated.toJSON());
 }
 
+/**
+ * Sets or updates the technician-assessed priority on an open ticket without modifying
+ * requester-claimed urgency. Only the assigned technician or the IT manager may set priority.
+ * @param {string} ticketId - MongoDB ObjectId of the ticket.
+ * @param {object} input - Validated priority payload.
+ * @param {string} input.priority - Priority level from PRIORITY_LEVELS.
+ * @param {{ name: string, role: string, isManager: boolean }} actor - Authenticated technician.
+ * @returns {Promise<object>} Updated ticket JSON.
+ */
+async function setTicketPriority(ticketId, { priority }, actor) {
+  if (!actor || actor.role !== ROLES.TECHNICIAN) {
+    throw new AppError(
+      HTTP_STATUS.FORBIDDEN,
+      ERROR_CODES.FORBIDDEN,
+      'Only technicians can set ticket priority'
+    );
+  }
+
+  if (!mongoose.isValidObjectId(ticketId)) {
+    throw new AppError(
+      HTTP_STATUS.BAD_REQUEST,
+      ERROR_CODES.BAD_REQUEST,
+      'Invalid ticket ID format'
+    );
+  }
+
+  if (!PRIORITY_LEVELS.includes(priority)) {
+    throw new AppError(
+      HTTP_STATUS.BAD_REQUEST,
+      ERROR_CODES.VALIDATION_ERROR,
+      `Priority must be one of: ${PRIORITY_LEVELS.join(', ')}`,
+      [{ field: 'priority', message: 'Invalid priority level' }]
+    );
+  }
+
+  const existing = await Ticket.findById(ticketId);
+  if (!existing) {
+    throw new AppError(
+      HTTP_STATUS.NOT_FOUND,
+      ERROR_CODES.NOT_FOUND,
+      'Ticket not found'
+    );
+  }
+
+  const isAssignee = Boolean(existing.assignee && existing.assignee === actor.name);
+  if (!isAssignee && !actor.isManager) {
+    throw new AppError(
+      HTTP_STATUS.FORBIDDEN,
+      ERROR_CODES.FORBIDDEN,
+      `Only the assigned technician (${existing.assignee || 'none'}) or the IT manager can set ticket priority`
+    );
+  }
+
+  if (existing.status === STATUSES.RESOLVED) {
+    throw new AppError(
+      HTTP_STATUS.CONFLICT,
+      ERROR_CODES.CONFLICT,
+      'Cannot change priority on a Resolved ticket; reopen the ticket first'
+    );
+  }
+
+  if (existing.priority === priority) {
+    return enrichTicketReadModel(existing.toJSON());
+  }
+
+  const now = new Date();
+  const updated = await Ticket.findOneAndUpdate(
+    {
+      _id: existing._id,
+      status: { $ne: STATUSES.RESOLVED },
+    },
+    {
+      $set: { priority },
+      $push: {
+        history: {
+          type: HISTORY_TYPES.PRIORITY_CHANGED,
+          by: actor.name,
+          at: now,
+          from: existing.priority || null,
+          to: priority,
+          method: null,
+          reason: null,
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    }
+  );
+
+  if (!updated) {
+    const latestDoc = await Ticket.findById(existing._id);
+    if (!latestDoc) {
+      throw new AppError(
+        HTTP_STATUS.NOT_FOUND,
+        ERROR_CODES.NOT_FOUND,
+        'Ticket not found'
+      );
+    }
+
+    throw new AppError(
+      HTTP_STATUS.CONFLICT,
+      ERROR_CODES.CONFLICT,
+      'Ticket was updated concurrently before priority could be saved',
+      { ticket: enrichTicketReadModel(latestDoc.toJSON()) }
+    );
+  }
+
+  return enrichTicketReadModel(updated.toJSON());
+}
+
+/**
+ * Appends an immutable comment subdocument to a ticket and records a 'commented'
+ * audit trail entry. Any authenticated employee or technician may comment.
+ * @param {string} ticketId - MongoDB ObjectId of the ticket.
+ * @param {object} input - Validated comment payload.
+ * @param {string} input.text - Sanitized, trimmed comment text (1-1000 chars).
+ * @param {{ name: string, role: string }} actor - Authenticated identity.
+ * @returns {Promise<{ comment: object, ticket: object }>} Newly added comment and updated ticket JSON.
+ */
+async function addComment(ticketId, { text }, actor) {
+  if (!mongoose.isValidObjectId(ticketId)) {
+    throw new AppError(
+      HTTP_STATUS.BAD_REQUEST,
+      ERROR_CODES.BAD_REQUEST,
+      'Invalid ticket ID format'
+    );
+  }
+
+  const commentId = new mongoose.Types.ObjectId();
+  const now = new Date();
+  const newComment = {
+    _id: commentId,
+    author: actor.name,
+    role: actor.role,
+    text,
+    createdAt: now,
+  };
+
+  const updated = await Ticket.findByIdAndUpdate(
+    ticketId,
+    {
+      $push: {
+        comments: newComment,
+        history: {
+          type: HISTORY_TYPES.COMMENTED,
+          by: actor.name,
+          at: now,
+          from: null,
+          to: null,
+          method: null,
+          reason: null,
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    }
+  );
+
+  if (!updated) {
+    throw new AppError(
+      HTTP_STATUS.NOT_FOUND,
+      ERROR_CODES.NOT_FOUND,
+      'Ticket not found'
+    );
+  }
+
+  const savedComment = updated.comments.id(commentId);
+  return {
+    comment: savedComment ? savedComment.toJSON() : newComment,
+    ticket: enrichTicketReadModel(updated.toJSON()),
+  };
+}
+
 module.exports = {
   buildTicketMatchFilter,
   listTickets,
@@ -586,4 +764,6 @@ module.exports = {
   createTicket,
   transferTicket,
   changeTicketStatus,
+  setTicketPriority,
+  addComment,
 };

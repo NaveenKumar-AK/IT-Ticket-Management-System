@@ -13,6 +13,7 @@
   const NOTE_MAX = Number(root.dataset.noteMax || 500);
   const NOTES_MIN = Number(root.dataset.notesMin || 10);
   const NOTES_MAX = Number(root.dataset.notesMax || 1000);
+  const COMMENT_MAX = Number(root.dataset.commentMax || 1000);
 
   const loadingState = document.getElementById('detailLoadingState');
   const errorState = document.getElementById('detailErrorState');
@@ -30,8 +31,21 @@
   const descriptionEl = document.getElementById('detailDescription');
   const resolutionBoxEl = document.getElementById('detailResolutionBox');
   const resolutionNoteEl = document.getElementById('detailResolutionNote');
+
+  const bannerClaimedUrgency = document.getElementById('bannerClaimedUrgency');
+  const bannerTechPriority = document.getElementById('bannerTechPriority');
+  const mismatchHintEl = document.getElementById('urgencyPriorityMismatchHint');
+
   const commentCountEl = document.getElementById('detailCommentCount');
   const commentsListEl = document.getElementById('detailCommentsList');
+  const addCommentForm = document.getElementById('addCommentForm');
+  const commentTextInput = document.getElementById('commentTextInput');
+  const commentCounterEl = document.getElementById('commentCounter');
+  const commentErrorEl = document.getElementById('commentError');
+  const submitCommentBtn = document.getElementById('submitCommentBtn');
+  const commentSpinner = document.getElementById('commentSpinner');
+  const commentSubmitLabel = document.getElementById('commentSubmitLabel');
+
   const auditTimelineEl = document.getElementById('auditTimelineList');
 
   const assigneeEl = document.getElementById('detailAssignee');
@@ -41,6 +55,13 @@
   const requesterEl = document.getElementById('detailRequester');
   const reopenCountEl = document.getElementById('detailReopenCount');
   const createdAtEl = document.getElementById('detailCreatedAt');
+
+  const priorityControlWrapper = document.getElementById('priorityControlWrapper');
+  const priorityForm = document.getElementById('priorityForm');
+  const prioritySelect = document.getElementById('prioritySelect');
+  const savePriorityBtn = document.getElementById('savePriorityBtn');
+  const prioritySpinner = document.getElementById('prioritySpinner');
+  const priorityErrorEl = document.getElementById('priorityError');
 
   // Transfer modal elements
   const openTransferBtn = document.getElementById('openTransferModalBtn');
@@ -116,6 +137,10 @@
     }
   }
 
+  function levelClass(level) {
+    return `level-${String(level || 'unset').toLowerCase()}`;
+  }
+
   function formatRelativeTime(isoDate) {
     if (!isoDate) return '';
     const date = new Date(isoDate);
@@ -148,9 +173,26 @@
     return isAssigneeOrManager(ticket, identity);
   }
 
-  function updateTransferButtonVisibility() {
-    if (!openTransferBtn || !currentTicket) return;
-    openTransferBtn.classList.toggle('is-hidden', !canTransfer(currentTicket, getActiveIdentity()));
+  function canEditPriority(ticket, identity) {
+    if (!ticket || ticket.status === 'Resolved') return false;
+    return isAssigneeOrManager(ticket, identity);
+  }
+
+  function updateRoleControlledControls() {
+    const identity = getActiveIdentity();
+    if (openTransferBtn && currentTicket) {
+      openTransferBtn.classList.toggle('is-hidden', !canTransfer(currentTicket, identity));
+    }
+    if (priorityControlWrapper && currentTicket) {
+      const allowed = canEditPriority(currentTicket, identity);
+      priorityControlWrapper.classList.toggle('is-hidden', !allowed);
+      if (prioritySelect) {
+        prioritySelect.value = currentTicket.priority || '';
+      }
+      if (priorityErrorEl) {
+        priorityErrorEl.textContent = '';
+      }
+    }
   }
 
   function renderStatusActionButtons() {
@@ -210,14 +252,14 @@
     if (comments.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'muted-empty-text';
-      empty.textContent = 'No comments yet.';
+      empty.textContent = 'No comments yet';
       commentsListEl.appendChild(empty);
       return;
     }
 
     comments.forEach((comment) => {
       const card = document.createElement('article');
-      card.className = 'comment-item';
+      card.className = comment._optimistic ? 'comment-item is-optimistic' : 'comment-item';
 
       const meta = document.createElement('div');
       meta.className = 'comment-meta';
@@ -231,8 +273,12 @@
 
       const time = document.createElement('span');
       time.className = 'timeline-time';
-      time.textContent = formatRelativeTime(comment.createdAt);
-      time.title = formatAbsoluteDate(comment.createdAt);
+      time.textContent = comment._optimistic
+        ? 'Posting...'
+        : formatRelativeTime(comment.createdAt);
+      if (!comment._optimistic) {
+        time.title = formatAbsoluteDate(comment.createdAt);
+      }
 
       meta.appendChild(author);
       meta.appendChild(roleTag);
@@ -259,7 +305,7 @@
       case 'status_changed':
         return `Status changed from ${entry.from || 'New'} to ${entry.to} by ${entry.by}`;
       case 'priority_changed':
-        return `Priority set to ${entry.to} by ${entry.by}`;
+        return `Priority changed from ${entry.from || 'Not set'} to ${entry.to} by ${entry.by}`;
       case 'commented':
         return `Comment added by ${entry.by}`;
       default:
@@ -318,6 +364,28 @@
     });
   }
 
+  function renderUrgencyPriorityBanner(ticket) {
+    if (bannerClaimedUrgency) {
+      bannerClaimedUrgency.textContent = ticket.claimedUrgency;
+      bannerClaimedUrgency.className = `urgency-tag ${levelClass(ticket.claimedUrgency)}`;
+    }
+
+    if (bannerTechPriority) {
+      bannerTechPriority.textContent = ticket.priority || 'Not set';
+      bannerTechPriority.className = ticket.priority
+        ? `priority-pill ${levelClass(ticket.priority)}`
+        : 'priority-pill priority-unset';
+    }
+
+    if (mismatchHintEl) {
+      const hasMismatch = Boolean(ticket.priority && ticket.priority !== ticket.claimedUrgency);
+      mismatchHintEl.classList.toggle('is-hidden', !hasMismatch);
+      if (hasMismatch) {
+        mismatchHintEl.textContent = `Priority (${ticket.priority}) differs from requester-claimed urgency (${ticket.claimedUrgency}).`;
+      }
+    }
+  }
+
   function renderTicket(ticket) {
     currentTicket = ticket;
 
@@ -353,6 +421,8 @@
       resolutionBoxEl.classList.add('is-hidden');
     }
 
+    renderUrgencyPriorityBanner(ticket);
+
     assigneeEl.textContent = '';
     if (ticket.assignee) {
       const chip = document.createElement('span');
@@ -375,7 +445,7 @@
 
     renderComments(ticket.comments || []);
     renderAuditTimeline(ticket.history || []);
-    updateTransferButtonVisibility();
+    updateRoleControlledControls();
     renderStatusActionButtons();
   }
 
@@ -405,6 +475,148 @@
       statusRequestInFlight = false;
       renderStatusActionButtons();
     }
+  }
+
+  // --- Priority form ---
+  function setSubmittingPriority(isSubmitting) {
+    if (savePriorityBtn) savePriorityBtn.disabled = isSubmitting;
+    if (prioritySpinner) prioritySpinner.classList.toggle('is-hidden', !isSubmitting);
+  }
+
+  if (prioritySelect) {
+    prioritySelect.addEventListener('change', () => {
+      if (priorityErrorEl) priorityErrorEl.textContent = '';
+      prioritySelect.classList.remove('is-invalid');
+    });
+  }
+
+  if (priorityForm) {
+    priorityForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (priorityErrorEl) priorityErrorEl.textContent = '';
+      if (prioritySelect) prioritySelect.classList.remove('is-invalid');
+
+      const priority = prioritySelect ? prioritySelect.value.trim() : '';
+      if (!priority) {
+        if (priorityErrorEl) priorityErrorEl.textContent = 'Select a priority level';
+        if (prioritySelect) prioritySelect.classList.add('is-invalid');
+        return;
+      }
+
+      setSubmittingPriority(true);
+      try {
+        const data = await window.api.patch(
+          `/api/tickets/${encodeURIComponent(ticketId)}/priority`,
+          { priority }
+        );
+        renderTicket(data.ticket);
+        if (typeof window.showToast === 'function') {
+          window.showToast(`Priority updated to ${data.ticket.priority}`, 'success');
+        }
+      } catch (err) {
+        if (priorityErrorEl) {
+          priorityErrorEl.textContent = err.message || 'Unable to update priority.';
+        }
+        if (err.status === 409 && err.details && err.details.ticket) {
+          renderTicket(err.details.ticket);
+        }
+      } finally {
+        setSubmittingPriority(false);
+      }
+    });
+  }
+
+  // --- Comments form (optimistic append with rollback) ---
+  function updateCommentCounter() {
+    if (!commentTextInput || !commentCounterEl) return;
+    const len = commentTextInput.value.length;
+    commentCounterEl.textContent = `${len} / ${COMMENT_MAX}`;
+    commentCounterEl.classList.toggle('is-near-limit', len >= Math.floor(COMMENT_MAX * 0.85));
+  }
+
+  function setSubmittingComment(isSubmitting) {
+    if (submitCommentBtn) submitCommentBtn.disabled = isSubmitting;
+    if (commentSpinner) commentSpinner.classList.toggle('is-hidden', !isSubmitting);
+    if (commentSubmitLabel) {
+      commentSubmitLabel.textContent = isSubmitting ? 'Posting...' : 'Post Comment';
+    }
+  }
+
+  if (commentTextInput) {
+    commentTextInput.addEventListener('input', () => {
+      updateCommentCounter();
+      if (commentErrorEl) commentErrorEl.textContent = '';
+      commentTextInput.classList.remove('is-invalid');
+    });
+  }
+
+  if (addCommentForm) {
+    addCommentForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (commentErrorEl) commentErrorEl.textContent = '';
+      if (commentTextInput) commentTextInput.classList.remove('is-invalid');
+
+      const rawText = commentTextInput ? commentTextInput.value : '';
+      const trimmedText = rawText.trim();
+      if (!trimmedText) {
+        if (commentErrorEl) commentErrorEl.textContent = 'Comment text cannot be empty';
+        if (commentTextInput) commentTextInput.classList.add('is-invalid');
+        return;
+      }
+      if (trimmedText.length > COMMENT_MAX) {
+        if (commentErrorEl) commentErrorEl.textContent = `Comment cannot exceed ${COMMENT_MAX} characters`;
+        if (commentTextInput) commentTextInput.classList.add('is-invalid');
+        return;
+      }
+
+      const identity = getActiveIdentity();
+      const previousComments = currentTicket && Array.isArray(currentTicket.comments)
+        ? [...currentTicket.comments]
+        : [];
+
+      const optimisticEntry = {
+        author: identity.name,
+        role: identity.role,
+        text: trimmedText,
+        createdAt: new Date().toISOString(),
+        _optimistic: true,
+      };
+
+      // Optimistic append
+      renderComments([...previousComments, optimisticEntry]);
+      if (commentTextInput) commentTextInput.value = '';
+      updateCommentCounter();
+      setSubmittingComment(true);
+
+      try {
+        const data = await window.api.post(
+          `/api/tickets/${encodeURIComponent(ticketId)}/comments`,
+          { text: trimmedText }
+        );
+        if (data.ticket) {
+          renderTicket(data.ticket);
+        } else if (data.comment) {
+          currentTicket.comments = [...previousComments, data.comment];
+          renderComments(currentTicket.comments);
+        }
+        if (typeof window.showToast === 'function') {
+          window.showToast('Comment posted', 'success');
+        }
+      } catch (err) {
+        // Rollback optimistic comment and restore user draft
+        renderComments(previousComments);
+        if (commentTextInput) {
+          commentTextInput.value = rawText;
+          commentTextInput.classList.add('is-invalid');
+          updateCommentCounter();
+        }
+        if (commentErrorEl) {
+          commentErrorEl.textContent = err.message || 'Failed to post comment.';
+        }
+      } finally {
+        setSubmittingComment(false);
+      }
+    });
   }
 
   // --- Transfer modal helpers ---
@@ -743,7 +955,7 @@
   if (retryBtn) retryBtn.addEventListener('click', fetchTicket);
 
   window.addEventListener('identity:change', () => {
-    updateTransferButtonVisibility();
+    updateRoleControlledControls();
     renderStatusActionButtons();
     if (transferModal && !transferModal.classList.contains('is-hidden') && !canTransfer(currentTicket, getActiveIdentity())) {
       closeTransferModal();
@@ -753,5 +965,6 @@
     }
   });
 
+  updateCommentCounter();
   fetchTicket();
 })();

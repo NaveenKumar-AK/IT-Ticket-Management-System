@@ -2,6 +2,7 @@ const { z } = require('zod');
 const {
   CATEGORIES,
   URGENCY_LEVELS,
+  PRIORITY_LEVELS,
   STATUS_LIST,
   TECHNICIAN_NAMES,
   UNASSIGNED_FILTER,
@@ -106,6 +107,23 @@ const changeStatusSchema = z.object({
     .optional(),
 });
 
+const setPrioritySchema = z.object({
+  priority: z.enum(PRIORITY_LEVELS, {
+    error: `Priority must be one of: ${PRIORITY_LEVELS.join(', ')}`,
+  }),
+});
+
+const addCommentSchema = z.object({
+  text: z
+    .string({ error: 'Comment text is required' })
+    .trim()
+    .min(FIELD_LIMITS.COMMENT_MIN, 'Comment text cannot be empty')
+    .max(
+      FIELD_LIMITS.COMMENT_MAX,
+      `Comment text cannot exceed ${FIELD_LIMITS.COMMENT_MAX} characters`
+    ),
+});
+
 const ALLOWED_ASSIGNEE_FILTERS = [...TECHNICIAN_NAMES, UNASSIGNED_FILTER];
 
 const listTicketsQuerySchema = z.object({
@@ -188,5 +206,7 @@ module.exports = {
   createTicketSchema,
   transferTicketSchema,
   changeStatusSchema,
+  setPrioritySchema,
+  addCommentSchema,
   listTicketsQuerySchema,
 };

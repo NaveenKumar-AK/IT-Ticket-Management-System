@@ -8,6 +8,7 @@
   data-note-max="<%= transferNote.MAX %>"
   data-notes-min="<%= fieldLimits.NOTES_MIN %>"
   data-notes-max="<%= fieldLimits.NOTES_MAX %>"
+  data-comment-max="<%= fieldLimits.COMMENT_MAX %>"
 >
   <div class="detail-breadcrumb">
     <a href="/tickets" class="back-link">&larr; Back to Ticket Queue</a>
@@ -68,6 +69,23 @@
           <h3 class="detail-section-title">Resolution Note</h3>
           <p class="detail-description" id="detailResolutionNote"></p>
         </div>
+
+        <div class="urgency-priority-banner" id="urgencyPriorityBanner">
+          <div class="up-comparison-row">
+            <span class="up-item">
+              <span class="up-label">Requester claims:</span>
+              <span class="urgency-tag" id="bannerClaimedUrgency">-</span>
+            </span>
+            <span class="up-divider" aria-hidden="true">|</span>
+            <span class="up-item">
+              <span class="up-label">Technician priority:</span>
+              <span class="priority-pill priority-unset" id="bannerTechPriority">Not set</span>
+            </span>
+          </div>
+          <p id="urgencyPriorityMismatchHint" class="mismatch-hint is-hidden">
+            Priority differs from requester-claimed urgency.
+          </p>
+        </div>
       </section>
 
       <section class="surface-card">
@@ -78,6 +96,29 @@
           </div>
         </div>
         <div id="detailCommentsList" class="comments-list"></div>
+
+        <form id="addCommentForm" class="comment-form" novalidate>
+          <div class="label-row">
+            <label class="form-label" for="commentTextInput">Add Comment</label>
+            <span class="char-counter" id="commentCounter">0 / <%= fieldLimits.COMMENT_MAX %></span>
+          </div>
+          <textarea
+            id="commentTextInput"
+            name="text"
+            class="form-control form-textarea comment-textarea"
+            rows="3"
+            maxlength="<%= fieldLimits.COMMENT_MAX %>"
+            placeholder="Share an update, troubleshooting step, or question..."
+            required
+          ></textarea>
+          <p class="field-error" id="commentError" aria-live="polite"></p>
+          <div class="comment-form-actions">
+            <button type="submit" id="submitCommentBtn" class="btn btn-primary btn-sm">
+              <span class="btn-spinner is-hidden" id="commentSpinner" aria-hidden="true"></span>
+              <span id="commentSubmitLabel">Post Comment</span>
+            </button>
+          </div>
+        </form>
       </section>
 
       <section class="surface-card">
@@ -130,6 +171,25 @@
             <dd id="detailCreatedAt">-</dd>
           </div>
         </dl>
+
+        <div id="priorityControlWrapper" class="priority-control-box is-hidden">
+          <form id="priorityForm" class="priority-form" novalidate>
+            <label class="form-label" for="prioritySelect">Set Priority</label>
+            <div class="priority-input-row">
+              <select id="prioritySelect" name="priority" class="select-compact" required>
+                <option value="">Not set</option>
+                <% priorityLevels.forEach(function(level) { %>
+                  <option value="<%= level %>"><%= level %></option>
+                <% }); %>
+              </select>
+              <button type="submit" id="savePriorityBtn" class="btn btn-primary btn-sm">
+                <span class="btn-spinner is-hidden" id="prioritySpinner" aria-hidden="true"></span>
+                <span>Save</span>
+              </button>
+            </div>
+            <p class="field-error" id="priorityError" aria-live="polite"></p>
+          </form>
+        </div>
       </section>
     </aside>
   </div>

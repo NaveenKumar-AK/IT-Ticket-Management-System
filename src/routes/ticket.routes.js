@@ -6,6 +6,8 @@ const {
   createTicketSchema,
   transferTicketSchema,
   changeStatusSchema,
+  setPrioritySchema,
+  addCommentSchema,
   listTicketsQuerySchema,
 } = require('../middleware/validate');
 const { ACTIONS } = require('../config/permissions');
@@ -50,6 +52,22 @@ router.patch(
   authorize.forAction(ACTIONS.CHANGE_STATUS),
   validate(changeStatusSchema),
   ticketController.changeStatus
+);
+
+router.patch(
+  '/:id/priority',
+  identityMiddleware,
+  authorize.forAction(ACTIONS.SET_PRIORITY),
+  validate(setPrioritySchema),
+  ticketController.setPriority
+);
+
+router.post(
+  '/:id/comments',
+  identityMiddleware,
+  authorize.forAction(ACTIONS.COMMENT),
+  validate(addCommentSchema),
+  ticketController.addComment
 );
 
 module.exports = router;

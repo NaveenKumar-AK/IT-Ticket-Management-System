@@ -1590,6 +1590,90 @@ a {
   background-color: #b45309;
 }
 
+/* Module 8 — Priority/Urgency Banner, Priority Control & Optimistic Comments */
+.urgency-priority-banner {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.up-comparison-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.up-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.up-label {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.up-divider {
+  color: var(--border-strong);
+}
+
+.mismatch-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--warning-text);
+}
+
+.priority-control-box {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+}
+
+.priority-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.priority-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.priority-input-row .select-compact {
+  flex: 1;
+}
+
+.comment-form {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.comment-textarea {
+  min-height: 80px;
+}
+
+.comment-form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.comment-item.is-optimistic {
+  opacity: 0.7;
+  border-style: dashed;
+}
+
 @media (max-width: 900px) {
   .sidebar {
     position: fixed;

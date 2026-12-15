@@ -42,10 +42,28 @@ const changeStatus = asyncHandler(async (req, res) => {
   res.status(HTTP_STATUS.OK).json({ ticket });
 });
 
+/**
+ * Handles PATCH /api/tickets/:id/priority — updates technician-assessed priority.
+ */
+const setPriority = asyncHandler(async (req, res) => {
+  const ticket = await ticketService.setTicketPriority(req.params.id, req.body, req.user);
+  res.status(HTTP_STATUS.OK).json({ ticket });
+});
+
+/**
+ * Handles POST /api/tickets/:id/comments — appends a comment and returns 201 with the new comment.
+ */
+const addComment = asyncHandler(async (req, res) => {
+  const result = await ticketService.addComment(req.params.id, req.body, req.user);
+  res.status(HTTP_STATUS.CREATED).json(result);
+});
+
 module.exports = {
   list,
   getById,
   create,
   transfer,
   changeStatus,
+  setPriority,
+  addComment,
 };
