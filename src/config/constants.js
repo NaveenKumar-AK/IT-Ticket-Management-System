@@ -98,6 +98,14 @@ const TECHNICIAN_NAMES = Object.freeze(TECHNICIANS.map((tech) => tech.name));
 const PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 
+const SORT_OPTIONS = Object.freeze({
+  DEFAULT: 'default',
+  NEWEST: 'newest',
+  OLDEST: 'oldest',
+});
+
+const SORT_OPTION_LIST = Object.freeze(Object.values(SORT_OPTIONS));
+
 const TRANSFER_NOTE = Object.freeze({
   MIN: 10,
   MAX: 500,
@@ -172,6 +180,8 @@ module.exports = {
   TECHNICIAN_NAMES,
   PAGE_SIZE,
   MAX_PAGE_SIZE,
+  SORT_OPTIONS,
+  SORT_OPTION_LIST,
   TRANSFER_NOTE,
   FIELD_LIMITS,
   TICKET_NUMBER,

@@ -2,7 +2,13 @@ const { z } = require('zod');
 const {
   CATEGORIES,
   URGENCY_LEVELS,
+  STATUS_LIST,
   TECHNICIAN_NAMES,
+  UNASSIGNED_FILTER,
+  PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  SORT_OPTIONS,
+  SORT_OPTION_LIST,
   TRANSFER_NOTE,
   FIELD_LIMITS,
   HTTP_STATUS,
@@ -10,6 +16,19 @@ const {
 } = require('../config/constants');
 const { sanitizeInput } = require('../utils/sanitize');
 const AppError = require('../utils/AppError');
+
+/**
+ * Converts empty strings in URL query parameters to undefined so optional filters
+ * do not fail enum/number checks when left blank by forms.
+ * @param {import('zod').ZodType} schema
+ * @returns {import('zod').ZodType}
+ */
+function optionalQueryParam(schema) {
+  return z.preprocess(
+    (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+    schema.optional()
+  );
+}
 
 const createTicketSchema = z.object({
   requesterName: z
@@ -65,6 +84,48 @@ const transferTicketSchema = z.object({
     ),
 });
 
+const ALLOWED_ASSIGNEE_FILTERS = [...TECHNICIAN_NAMES, UNASSIGNED_FILTER];
+
+const listTicketsQuerySchema = z.object({
+  status: optionalQueryParam(
+    z.enum(STATUS_LIST, {
+      error: `Status filter must be one of: ${STATUS_LIST.join(', ')}`,
+    })
+  ),
+  assignee: optionalQueryParam(
+    z.enum(ALLOWED_ASSIGNEE_FILTERS, {
+      error: `Assignee filter must be "${UNASSIGNED_FILTER}" or one of: ${TECHNICIAN_NAMES.join(', ')}`,
+    })
+  ),
+  q: optionalQueryParam(
+    z
+      .string({ error: 'Search query must be a string' })
+      .trim()
+      .max(FIELD_LIMITS.TITLE_MAX, `Search query cannot exceed ${FIELD_LIMITS.TITLE_MAX} characters`)
+  ),
+  page: z.preprocess(
+    (val) => (val === '' || val === undefined ? 1 : val),
+    z.coerce
+      .number({ error: 'Page must be a positive integer' })
+      .int('Page must be an integer')
+      .min(1, 'Page must be at least 1')
+  ),
+  limit: z.preprocess(
+    (val) => (val === '' || val === undefined ? PAGE_SIZE : val),
+    z.coerce
+      .number({ error: 'Limit must be an integer' })
+      .int('Limit must be an integer')
+      .min(1, 'Limit must be at least 1')
+      .max(MAX_PAGE_SIZE, `Limit cannot exceed ${MAX_PAGE_SIZE}`)
+  ),
+  sort: z.preprocess(
+    (val) => (val === '' || val === undefined ? SORT_OPTIONS.DEFAULT : val),
+    z.enum(SORT_OPTION_LIST, {
+      error: `Sort must be one of: ${SORT_OPTION_LIST.join(', ')}`,
+    })
+  ),
+});
+
 /**
  * Sanitises req[target] against NoSQL operator injection and HTML/script injection,
  * validates against a Zod schema (stripping unknown fields), and forwards
@@ -104,4 +165,5 @@ module.exports = {
   validate,
   createTicketSchema,
   transferTicketSchema,
+  listTicketsQuerySchema,
 };

@@ -1,0 +1,136 @@
+<%- include('partials/header') %>
+
+<section class="queue-header-bar">
+  <div>
+    <span class="eyebrow">Operations Desk</span>
+    <h2 class="queue-title">All Support Tickets</h2>
+    <p class="queue-subtitle" id="queueSummaryText">
+      Open tickets sorted oldest-first; overdue threshold set to <strong><%= ageingThresholdDays %></strong> days.
+    </p>
+  </div>
+  <div class="queue-header-actions">
+    <a href="/raise" class="btn btn-primary">+ Raise Ticket</a>
+  </div>
+</section>
+
+<section class="surface-card filter-card" aria-label="Filter tickets">
+  <div class="filter-grid">
+    <div class="filter-field filter-search">
+      <label class="field-caption" for="filterSearch">Search</label>
+      <input
+        id="filterSearch"
+        type="search"
+        class="form-control"
+        placeholder="Search by title or requester..."
+        maxlength="100"
+      />
+    </div>
+
+    <div class="filter-field">
+      <label class="field-caption" for="filterStatus">Status</label>
+      <select id="filterStatus" class="form-control">
+        <option value="">All Statuses</option>
+        <% statuses.forEach(function(status) { %>
+          <option value="<%= status %>"><%= status %></option>
+        <% }); %>
+      </select>
+    </div>
+
+    <div class="filter-field">
+      <label class="field-caption" for="filterAssignee">Assignee</label>
+      <select id="filterAssignee" class="form-control">
+        <option value="">All Technicians</option>
+        <% technicians.forEach(function(tech) { %>
+          <option value="<%= tech.name %>"><%= tech.name %></option>
+        <% }); %>
+        <option value="<%= unassignedFilter %>">Unassigned</option>
+      </select>
+    </div>
+
+    <div class="filter-field">
+      <label class="field-caption" for="filterSort">Sort</label>
+      <select id="filterSort" class="form-control">
+        <option value="<%= sortOptions.DEFAULT %>">Open Oldest &rarr; Resolved Recent</option>
+        <option value="<%= sortOptions.NEWEST %>">Newest Created</option>
+        <option value="<%= sortOptions.OLDEST %>">Oldest Created</option>
+      </select>
+    </div>
+
+    <div class="filter-actions">
+      <button type="button" id="clearFiltersBtn" class="btn btn-secondary is-hidden">
+        Clear filters
+      </button>
+    </div>
+  </div>
+</section>
+
+<section class="surface-card queue-table-card" aria-live="polite">
+  <!-- Loading State -->
+  <div id="ticketsLoadingState" class="skeleton-list">
+    <% for (let i = 0; i < 6; i += 1) { %>
+      <div class="skeleton-row">
+        <span class="skeleton-block sk-sm"></span>
+        <span class="skeleton-block sk-lg"></span>
+        <span class="skeleton-block sk-md"></span>
+        <span class="skeleton-block sk-sm"></span>
+        <span class="skeleton-block sk-md"></span>
+      </div>
+    <% } %>
+  </div>
+
+  <!-- Error State -->
+  <div id="ticketsErrorState" class="state-panel is-hidden" role="alert">
+    <div class="state-icon state-icon-error" aria-hidden="true">!</div>
+    <h3 class="state-title">Unable to load tickets</h3>
+    <p class="state-description" id="ticketsErrorMessage">
+      Something went wrong while fetching the queue.
+    </p>
+    <button type="button" id="retryLoadBtn" class="btn btn-primary">Retry</button>
+  </div>
+
+  <!-- Empty State -->
+  <div id="ticketsEmptyState" class="state-panel is-hidden">
+    <div class="state-icon state-icon-empty" aria-hidden="true">&#128203;</div>
+    <h3 class="state-title" id="emptyStateTitle">No tickets yet</h3>
+    <p class="state-description" id="emptyStateDescription">
+      There are no IT support tickets in the system yet.
+    </p>
+    <div class="state-actions">
+      <a href="/raise" id="emptyRaiseBtn" class="btn btn-primary">Raise a ticket</a>
+      <button type="button" id="emptyClearBtn" class="btn btn-secondary is-hidden">
+        Clear filters
+      </button>
+    </div>
+  </div>
+
+  <!-- Data Table -->
+  <div id="ticketsTableWrapper" class="table-responsive is-hidden">
+    <table class="tickets-table">
+      <thead>
+        <tr>
+          <th scope="col">Ticket</th>
+          <th scope="col">Title &amp; Requester</th>
+          <th scope="col">Category</th>
+          <th scope="col">Status</th>
+          <th scope="col">Priority / Claimed Urgency</th>
+          <th scope="col">Assignee</th>
+          <th scope="col">Age</th>
+        </tr>
+      </thead>
+      <tbody id="ticketsTableBody"></tbody>
+    </table>
+  </div>
+
+  <!-- Pagination Footer -->
+  <div id="paginationBar" class="pagination-bar is-hidden">
+    <span class="pagination-info" id="paginationInfo">Showing 0 of 0</span>
+    <div class="pagination-controls">
+      <button type="button" id="prevPageBtn" class="btn btn-secondary btn-sm">Previous</button>
+      <span class="pagination-page" id="pageIndicator">Page 1 of 1</span>
+      <button type="button" id="nextPageBtn" class="btn btn-secondary btn-sm">Next</button>
+    </div>
+  </div>
+</section>
+
+<script src="/js/tickets.js" defer></script>
+<%- include('partials/footer') %>

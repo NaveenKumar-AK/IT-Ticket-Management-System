@@ -49,7 +49,18 @@ function sanitizeInput(value) {
   return value;
 }
 
+/**
+ * Escapes special regular-expression metacharacters so user search queries can be
+ * safely compiled into a case-insensitive partial-match RegExp without ReDoS.
+ * @param {string} str - Raw search string.
+ * @returns {string} Escaped regex pattern string.
+ */
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 module.exports = {
   sanitizeText,
   sanitizeInput,
+  escapeRegex,
 };

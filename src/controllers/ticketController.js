@@ -3,6 +3,22 @@ const asyncHandler = require('../utils/asyncHandler');
 const { HTTP_STATUS } = require('../config/constants');
 
 /**
+ * Handles GET /api/tickets — returns filtered, sorted, paginated tickets.
+ */
+const list = asyncHandler(async (req, res) => {
+  const result = await ticketService.listTickets(req.query);
+  res.status(HTTP_STATUS.OK).json(result);
+});
+
+/**
+ * Handles GET /api/tickets/:id — returns full ticket detail with comments and history.
+ */
+const getById = asyncHandler(async (req, res) => {
+  const ticket = await ticketService.getTicketById(req.params.id);
+  res.status(HTTP_STATUS.OK).json({ ticket });
+});
+
+/**
  * Handles POST /api/tickets — creates a new ticket and returns 201 with the full ticket.
  */
 const create = asyncHandler(async (req, res) => {
@@ -19,6 +35,8 @@ const transfer = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  list,
+  getById,
   create,
   transfer,
 };

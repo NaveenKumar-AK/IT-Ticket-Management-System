@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const Ticket = require('../models/Ticket');
 const { pickTechnician } = require('./roundRobin');
+const { enrichTicketWithAge } = require('../utils/age');
+const { escapeRegex } = require('../utils/sanitize');
 const {
   STATUSES,
   ROLES,
@@ -8,6 +10,9 @@ const {
   ASSIGNMENT_METHODS,
   TECHNICIANS,
   TECHNICIAN_NAMES,
+  UNASSIGNED_FILTER,
+  PAGE_SIZE,
+  SORT_OPTIONS,
   DEFAULT_REQUESTER_NAME,
   HTTP_STATUS,
   ERROR_CODES,
@@ -30,6 +35,165 @@ function enqueueCreation(task) {
 }
 
 /**
+ * Builds a combined MongoDB match filter where all provided criteria combine with AND.
+ * Uses a safe escaped case-insensitive regex for partial title / requesterName search.
+ * @param {object} filters
+ * @param {string} [filters.status]
+ * @param {string} [filters.assignee]
+ * @param {string} [filters.q]
+ * @returns {object}
+ */
+function buildTicketMatchFilter({ status, assignee, q } = {}) {
+  const conditions = [];
+
+  if (status) {
+    conditions.push({ status });
+  }
+
+  if (assignee === UNASSIGNED_FILTER) {
+    conditions.push({ assignee: null });
+  } else if (assignee) {
+    conditions.push({ assignee });
+  }
+
+  if (q && q.trim().length > 0) {
+    const pattern = new RegExp(escapeRegex(q.trim()), 'i');
+    conditions.push({
+      $or: [{ title: pattern }, { requesterName: pattern }],
+    });
+  }
+
+  if (conditions.length === 0) {
+    return {};
+  }
+
+  return conditions.length === 1 ? conditions[0] : { $and: conditions };
+}
+
+/**
+ * Lists tickets with AND-combined filters, safe partial search, whitelisted sorting
+ * (default: open tickets oldest-first, then resolved by most recent), pagination,
+ * and computed age/overdue fields.
+ * @param {object} [query={}] - Validated query parameters.
+ * @param {string} [query.status]
+ * @param {string} [query.assignee]
+ * @param {string} [query.q]
+ * @param {number} [query.page=1]
+ * @param {number} [query.limit=PAGE_SIZE]
+ * @param {string} [query.sort='default']
+ * @returns {Promise<{ items: Array<object>, page: number, limit: number, total: number, totalPages: number }>}
+ */
+async function listTickets({
+  status,
+  assignee,
+  q,
+  page = 1,
+  limit = PAGE_SIZE,
+  sort = SORT_OPTIONS.DEFAULT,
+} = {}) {
+  const matchStage = buildTicketMatchFilter({ status, assignee, q });
+  const skip = (page - 1) * limit;
+
+  const pipeline = [{ $match: matchStage }];
+
+  if (sort === SORT_OPTIONS.NEWEST) {
+    pipeline.push({ $sort: { createdAt: -1, sequence: -1 } });
+  } else if (sort === SORT_OPTIONS.OLDEST) {
+    pipeline.push({ $sort: { createdAt: 1, sequence: 1 } });
+  } else {
+    pipeline.push(
+      {
+        $addFields: {
+          _isResolvedRank: {
+            $cond: [{ $eq: ['$status', STATUSES.RESOLVED] }, 1, 0],
+          },
+          _openCreatedAtAsc: {
+            $cond: [{ $eq: ['$status', STATUSES.RESOLVED] }, null, '$createdAt'],
+          },
+          _resolvedAtDesc: {
+            $cond: [
+              { $eq: ['$status', STATUSES.RESOLVED] },
+              { $ifNull: ['$resolvedAt', '$updatedAt'] },
+              null,
+            ],
+          },
+        },
+      },
+      {
+        $sort: {
+          _isResolvedRank: 1,
+          _openCreatedAtAsc: 1,
+          _resolvedAtDesc: -1,
+          sequence: 1,
+        },
+      },
+      {
+        $project: {
+          _isResolvedRank: 0,
+          _openCreatedAtAsc: 0,
+          _resolvedAtDesc: 0,
+        },
+      }
+    );
+  }
+
+  pipeline.push({ $skip: skip }, { $limit: limit });
+
+  const [rawItems, total] = await Promise.all([
+    Ticket.aggregate(pipeline),
+    Ticket.countDocuments(matchStage),
+  ]);
+
+  const now = new Date();
+  const items = rawItems.map((doc) =>
+    enrichTicketWithAge(
+      {
+        ...doc,
+        id: String(doc._id),
+      },
+      { now }
+    )
+  );
+
+  const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+
+  return {
+    items,
+    page,
+    limit,
+    total,
+    totalPages,
+  };
+}
+
+/**
+ * Retrieves a single ticket by ObjectId including comments, history, and age fields.
+ * Rejects invalid ObjectIds with 400 and missing tickets with 404.
+ * @param {string} ticketId - MongoDB ObjectId string.
+ * @returns {Promise<object>} Enriched ticket JSON.
+ */
+async function getTicketById(ticketId) {
+  if (!mongoose.isValidObjectId(ticketId)) {
+    throw new AppError(
+      HTTP_STATUS.BAD_REQUEST,
+      ERROR_CODES.BAD_REQUEST,
+      'Invalid ticket ID format'
+    );
+  }
+
+  const doc = await Ticket.findById(ticketId);
+  if (!doc) {
+    throw new AppError(
+      HTTP_STATUS.NOT_FOUND,
+      ERROR_CODES.NOT_FOUND,
+      'Ticket not found'
+    );
+  }
+
+  return enrichTicketWithAge(doc.toJSON());
+}
+
+/**
  * Creates a new helpdesk ticket with sequential sequence/ticketNumber,
  * automatic strict round-robin technician assignment, and audit entries
  * ('created' and 'auto_assigned').
@@ -40,7 +204,7 @@ function enqueueCreation(task) {
  * @param {string} [input.description=''] - Detailed issue description.
  * @param {string} [input.claimedUrgency='Medium'] - Requester-claimed urgency.
  * @param {{ name: string, role: string, isManager: boolean }} actor - Authenticated identity.
- * @returns {Promise<object>} Newly created ticket JSON including virtuals.
+ * @returns {Promise<object>} Newly created ticket JSON including virtuals and age details.
  */
 async function createTicket(input, actor) {
   const requesterName =
@@ -90,7 +254,7 @@ async function createTicket(input, actor) {
     })
   );
 
-  return created.toJSON();
+  return enrichTicketWithAge(created.toJSON());
 }
 
 /**
@@ -205,14 +369,17 @@ async function transferTicket(ticketId, { toTechnician, note }, actor) {
       HTTP_STATUS.CONFLICT,
       ERROR_CODES.CONFLICT,
       'Ticket was updated concurrently before this transfer completed',
-      { ticket: latestDoc.toJSON() }
+      { ticket: enrichTicketWithAge(latestDoc.toJSON()) }
     );
   }
 
-  return updated.toJSON();
+  return enrichTicketWithAge(updated.toJSON());
 }
 
 module.exports = {
+  buildTicketMatchFilter,
+  listTickets,
+  getTicketById,
   createTicket,
   transferTicket,
 };

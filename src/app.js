@@ -10,6 +10,9 @@ const { getDBState } = require('./config/db');
 const {
   CATEGORIES,
   URGENCY_LEVELS,
+  STATUS_LIST,
+  SORT_OPTIONS,
+  UNASSIGNED_FILTER,
   FIELD_LIMITS,
   ERROR_CODES,
   HTTP_STATUS,
@@ -100,15 +103,22 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Base shell entry page (EJS pages will be expanded in Module 4)
-app.get('/', (req, res) => {
-  res.render('index', {
-    pageTitle: 'IT Helpdesk Ticketing',
+function renderTicketsPage(req, res) {
+  res.render('tickets', {
+    pageTitle: 'Ticket Queue',
     activeNav: 'tickets',
     roles: ROLES,
     technicians: TECHNICIANS,
+    statuses: STATUS_LIST,
+    sortOptions: SORT_OPTIONS,
+    unassignedFilter: UNASSIGNED_FILTER,
+    ageingThresholdDays: env.AGEING_THRESHOLD_DAYS,
   });
-});
+}
+
+// Primary EJS pages
+app.get('/', renderTicketsPage);
+app.get('/tickets', renderTicketsPage);
 
 app.get('/raise', (req, res) => {
   res.render('raise', {
