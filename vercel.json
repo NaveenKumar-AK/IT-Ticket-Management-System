@@ -6,7 +6,7 @@
   "rewrites": [
     {
       "source": "/((?!css/|js/).*)",
-      "destination": "https://it-helpdesk-api.onrender.com/$1"
+      "destination": "https://it-helpdesk-api-pgzi.onrender.com/$1"
     }
   ],
   "headers": [
