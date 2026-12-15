@@ -50,7 +50,7 @@ describe('Module 1 — Foundation', () => {
 
       expect(res.status).toBe(HTTP_STATUS.OK);
       expect(res.headers['content-type']).toMatch(/text\/html/);
-      expect(res.text).toContain('identityRoleSelect');
+      expect(res.text).toContain('signInAsSelect');
       expect(res.text).toContain('System Health');
     });
   });

@@ -59,15 +59,28 @@
 
           <div class="topbar-right">
             <div class="identity-switcher" aria-label="Active workspace identity">
-              <label class="identity-field">
-                <span class="field-caption">Role</span>
-                <select id="identityRoleSelect" class="select-compact">
-                  <option value="staff">Staff</option>
-                  <option value="technician">Technician</option>
+              <label class="identity-field" for="signInAsSelect">
+                <span class="field-caption">Sign in as</span>
+                <select id="signInAsSelect" class="select-compact">
+                  <option value="staff">Staff (Enter Name)</option>
+                  <optgroup label="IT Technicians">
+                    <% if (typeof technicians !== 'undefined' && Array.isArray(technicians)) { %>
+                      <% technicians.forEach(function(tech) { %>
+                        <option
+                          value="tech:<%= tech.name %>"
+                          data-role="technician"
+                          data-name="<%= tech.name %>"
+                          data-manager="<%= tech.isManager ? 'true' : 'false' %>"
+                        >
+                          <%= tech.name %><%= tech.isManager ? ' (Manager)' : '' %>
+                        </option>
+                      <% }); %>
+                    <% } %>
+                  </optgroup>
                 </select>
               </label>
 
-              <label class="identity-field" id="staffNameWrapper">
+              <label class="identity-field" id="staffNameWrapper" for="identityNameInput">
                 <span class="field-caption">Name</span>
                 <input
                   id="identityNameInput"
@@ -76,19 +89,6 @@
                   placeholder="Your name (e.g. Jordan Lee)"
                   maxlength="80"
                 />
-              </label>
-
-              <label class="identity-field is-hidden" id="techNameWrapper">
-                <span class="field-caption">Technician</span>
-                <select id="identityTechSelect" class="select-compact">
-                  <% if (typeof technicians !== 'undefined' && Array.isArray(technicians)) { %>
-                    <% technicians.forEach(function(tech) { %>
-                      <option value="<%= tech.name %>" data-manager="<%= tech.isManager ? 'true' : 'false' %>">
-                        <%= tech.name %><%= tech.isManager ? ' (Manager)' : '' %>
-                      </option>
-                    <% }); %>
-                  <% } %>
-                </select>
               </label>
 
               <span class="role-badge" id="identityBadge">Staff</span>
