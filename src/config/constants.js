@@ -27,6 +27,25 @@ const STATUSES = Object.freeze({
 
 const STATUS_LIST = Object.freeze(Object.values(STATUSES));
 
+const OPEN_STATUSES = Object.freeze([
+  STATUSES.NEW,
+  STATUSES.IN_PROGRESS,
+  STATUSES.REOPENED,
+]);
+
+const HISTORY_TYPES = Object.freeze({
+  CREATED: 'created',
+  ASSIGNED: 'assigned',
+  REASSIGNED: 'reassigned',
+  STATUS_CHANGED: 'status_changed',
+  PRIORITY_CHANGED: 'priority_changed',
+  COMMENTED: 'commented',
+});
+
+const HISTORY_TYPE_LIST = Object.freeze(Object.values(HISTORY_TYPES));
+
+const DEFAULT_REQUESTER_NAME = 'Anonymous';
+
 /**
  * Strict server-enforced ticket status transition graph.
  * Any transition outside this map must be rejected with HTTP 409 Conflict.
@@ -88,6 +107,7 @@ const FIELD_LIMITS = Object.freeze({
 const TICKET_NUMBER = Object.freeze({
   PREFIX: 'IT-',
   PAD_LENGTH: 4,
+  MAX_RETRIES: 5,
 });
 
 const UNASSIGNED_FILTER = 'unassigned';
@@ -127,7 +147,11 @@ module.exports = {
   PRIORITY_LEVELS,
   STATUSES,
   STATUS_LIST,
+  OPEN_STATUSES,
   STATUS_TRANSITIONS,
+  HISTORY_TYPES,
+  HISTORY_TYPE_LIST,
+  DEFAULT_REQUESTER_NAME,
   ROLES,
   ROLE_LIST,
   TECHNICIANS,
