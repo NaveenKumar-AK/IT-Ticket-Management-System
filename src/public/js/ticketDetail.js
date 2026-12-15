@@ -70,6 +70,9 @@
   const cancelTransferBtn = document.getElementById('cancelTransferBtn');
   const transferForm = document.getElementById('transferTicketForm');
   const transferCurrentAssigneeEl = document.getElementById('transferCurrentAssignee');
+  const transferAvailabilityListEl = document.getElementById('transferAvailabilityList');
+  const transferWorkloadLimitLabelEl = document.getElementById('transferWorkloadLimitLabel');
+  const transferNoCapacityNoticeEl = document.getElementById('transferNoCapacityNotice');
   const transferToSelect = document.getElementById('transferToSelect');
   const transferToErrorEl = document.getElementById('transferToError');
   const transferNoteInput = document.getElementById('transferNoteInput');
@@ -107,6 +110,7 @@
   const reopenSubmitLabel = document.getElementById('reopenSubmitLabel');
 
   let currentTicket = null;
+  let currentWorkload = [];
   let statusRequestInFlight = false;
 
   function getActiveIdentity() {
@@ -658,30 +662,166 @@
     }
   }
 
-  function openTransferModal() {
+  function getNormalizedWorkload() {
+    if (Array.isArray(currentWorkload) && currentWorkload.length > 0) {
+      return currentWorkload;
+    }
+    return allTechnicians.map((name) => ({
+      name,
+      roleTitle: 'Technician',
+      isManager: false,
+      openCount: 0,
+      maxOpenTickets: 3,
+      available: true,
+    }));
+  }
+
+  function renderTransferAvailability(selectedTech = '') {
+    if (!currentTicket || !transferToSelect) return;
+
+    const workload = getNormalizedWorkload();
+    const limit = workload[0] && workload[0].maxOpenTickets ? workload[0].maxOpenTickets : 3;
+    if (transferWorkloadLimitLabelEl) {
+      transferWorkloadLimitLabelEl.textContent = `Max ${limit} open tickets`;
+    }
+
+    const activeSelection = selectedTech || transferToSelect.value || '';
+    transferToSelect.textContent = '';
+
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    defaultOpt.textContent = 'Select available technician...';
+    transferToSelect.appendChild(defaultOpt);
+
+    if (transferAvailabilityListEl) {
+      transferAvailabilityListEl.textContent = '';
+    }
+
+    let availableOthersCount = 0;
+
+    workload.forEach((tech) => {
+      const isCurrent = tech.name === currentTicket.assignee;
+      const canSelect = !isCurrent && Boolean(tech.available);
+      if (canSelect) {
+        availableOthersCount += 1;
+      }
+
+      if (!isCurrent) {
+        const opt = document.createElement('option');
+        opt.value = tech.name;
+        opt.disabled = !tech.available;
+        opt.textContent = tech.available
+          ? `${tech.name} (${tech.openCount}/${limit} open — Available)`
+          : `${tech.name} (${tech.openCount}/${limit} open — Unavailable)`;
+        transferToSelect.appendChild(opt);
+      }
+
+      if (transferAvailabilityListEl) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'availability-item';
+        if (isCurrent) {
+          item.classList.add('is-current');
+          item.disabled = true;
+        } else if (!tech.available) {
+          item.classList.add('is-unavailable');
+          item.disabled = true;
+        } else {
+          item.classList.add('is-available');
+          if (activeSelection === tech.name) {
+            item.classList.add('is-selected');
+          }
+          item.addEventListener('click', () => {
+            transferToSelect.value = tech.name;
+            if (transferToErrorEl) transferToErrorEl.textContent = '';
+            transferToSelect.classList.remove('is-invalid');
+            renderTransferAvailability(tech.name);
+          });
+        }
+
+        const left = document.createElement('span');
+        left.className = 'availability-tech-info';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'availability-tech-name';
+        nameEl.textContent = tech.name;
+        left.appendChild(nameEl);
+
+        if (tech.isManager) {
+          const mgrTag = document.createElement('span');
+          mgrTag.className = 'availability-role-tag';
+          mgrTag.textContent = 'Manager';
+          left.appendChild(mgrTag);
+        }
+
+        const right = document.createElement('span');
+        right.className = 'availability-meta';
+
+        const countBadge = document.createElement('span');
+        countBadge.className = 'availability-count';
+        countBadge.textContent = `${tech.openCount} / ${limit} open`;
+
+        const statusPill = document.createElement('span');
+        statusPill.className = `availability-badge ${
+          isCurrent ? 'badge-current' : tech.available ? 'badge-free' : 'badge-full'
+        }`;
+        statusPill.textContent = isCurrent
+          ? 'Current'
+          : tech.available
+            ? 'Available'
+            : 'Unavailable';
+
+        right.appendChild(countBadge);
+        right.appendChild(statusPill);
+        item.appendChild(left);
+        item.appendChild(right);
+        transferAvailabilityListEl.appendChild(item);
+      }
+    });
+
+    if (activeSelection) {
+      const stillValid = Array.from(transferToSelect.options).some(
+        (opt) => opt.value === activeSelection && !opt.disabled
+      );
+      transferToSelect.value = stillValid ? activeSelection : '';
+    }
+
+    if (transferNoCapacityNoticeEl) {
+      transferNoCapacityNoticeEl.classList.toggle('is-hidden', availableOthersCount > 0);
+    }
+    if (submitTransferBtn) {
+      submitTransferBtn.disabled = availableOthersCount === 0;
+    }
+  }
+
+  async function openTransferModal() {
     if (!currentTicket || !transferModal) return;
     clearTransferErrors();
     transferCurrentAssigneeEl.textContent = currentTicket.assignee || 'Unassigned';
 
-    transferToSelect.textContent = '';
-    const defaultOpt = document.createElement('option');
-    defaultOpt.value = '';
-    defaultOpt.textContent = 'Select target technician...';
-    transferToSelect.appendChild(defaultOpt);
-
-    allTechnicians
-      .filter((name) => name !== currentTicket.assignee)
-      .forEach((name) => {
-        const opt = document.createElement('option');
-        opt.value = name;
-        opt.textContent = name;
-        transferToSelect.appendChild(opt);
-      });
-
     transferNoteInput.value = '';
     updateTransferCounter();
+    renderTransferAvailability();
     transferModal.classList.remove('is-hidden');
     transferToSelect.focus();
+
+    // Refresh latest workload counts from server cleanly while modal is open
+    try {
+      const fresh = await window.api.get(`/api/tickets/${encodeURIComponent(ticketId)}`, {
+        silentErrorToast: true,
+      });
+      if (fresh && fresh.ticket) {
+        currentTicket = fresh.ticket;
+      }
+      if (fresh && Array.isArray(fresh.technicianWorkload)) {
+        currentWorkload = fresh.technicianWorkload;
+      }
+      if (!transferModal.classList.contains('is-hidden')) {
+        transferCurrentAssigneeEl.textContent = currentTicket.assignee || 'Unassigned';
+        renderTransferAvailability(transferToSelect.value);
+      }
+    } catch {
+      // Keep cached workload rendered silently
+    }
   }
 
   function closeTransferModal() {
@@ -779,6 +919,9 @@
       const data = await window.api.get(`/api/tickets/${encodeURIComponent(ticketId)}`, {
         silentErrorToast: true,
       });
+      if (Array.isArray(data.technicianWorkload)) {
+        currentWorkload = data.technicianWorkload;
+      }
       renderTicket(data.ticket);
       showOnlyState('data');
     } catch (err) {
@@ -809,6 +952,7 @@
     transferToSelect.addEventListener('change', () => {
       if (transferToErrorEl) transferToErrorEl.textContent = '';
       transferToSelect.classList.remove('is-invalid');
+      renderTransferAvailability(transferToSelect.value);
     });
   }
   if (transferForm) {
@@ -821,20 +965,37 @@
 
       let invalid = false;
       if (!toTechnician) {
-        transferToErrorEl.textContent = 'Please select another technician';
+        transferToErrorEl.textContent = 'Please select an available technician';
         transferToSelect.classList.add('is-invalid');
         invalid = true;
+      } else {
+        const selectedMeta = getNormalizedWorkload().find((t) => t.name === toTechnician);
+        if (selectedMeta && !selectedMeta.available) {
+          transferToErrorEl.textContent = `${toTechnician} has reached the maximum workload limit (${selectedMeta.openCount}/${selectedMeta.maxOpenTickets})`;
+          transferToSelect.classList.add('is-invalid');
+          invalid = true;
+        }
       }
       if (note.length < NOTE_MIN) {
-        transferNoteErrorEl.textContent = `Transfer note must be at least ${NOTE_MIN} characters`;
+        transferNoteErrorEl.textContent = `Transfer reason must be at least ${NOTE_MIN} characters`;
         transferNoteInput.classList.add('is-invalid');
         invalid = true;
       } else if (note.length > NOTE_MAX) {
-        transferNoteErrorEl.textContent = `Transfer note cannot exceed ${NOTE_MAX} characters`;
+        transferNoteErrorEl.textContent = `Transfer reason cannot exceed ${NOTE_MAX} characters`;
         transferNoteInput.classList.add('is-invalid');
         invalid = true;
       }
       if (invalid) return;
+
+      const confirmed =
+        typeof window.showConfirmDialog === 'function'
+          ? await window.showConfirmDialog({
+              title: 'Confirm Work Transfer',
+              message: `Transfer ${currentTicket.ticketNumber} from ${currentTicket.assignee} to ${toTechnician}?`,
+              confirmLabel: 'Confirm Transfer',
+            })
+          : true;
+      if (!confirmed) return;
 
       setSubmittingTransfer(true);
       try {
@@ -842,6 +1003,9 @@
           `/api/tickets/${encodeURIComponent(ticketId)}/transfer`,
           { toTechnician, note }
         );
+        if (Array.isArray(data.technicianWorkload)) {
+          currentWorkload = data.technicianWorkload;
+        }
         renderTicket(data.ticket);
         closeTransferModal();
         if (typeof window.showToast === 'function') {
@@ -851,6 +1015,10 @@
           );
         }
       } catch (err) {
+        if (err.details && Array.isArray(err.details.technicianWorkload)) {
+          currentWorkload = err.details.technicianWorkload;
+          renderTransferAvailability(transferToSelect ? transferToSelect.value : '');
+        }
         if (Array.isArray(err.details) && err.details.length > 0) {
           err.details.forEach((detail) => {
             if (detail.field === 'toTechnician') {

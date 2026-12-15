@@ -90,6 +90,16 @@ function loadEnv(rawEnv = process.env) {
     errors.push('AUTH_RATE_LIMIT_MAX must be a positive integer');
   }
 
+  const rawMaxOpenPerTech =
+    rawEnv.MAX_OPEN_TICKETS_PER_TECHNICIAN !== undefined &&
+    rawEnv.MAX_OPEN_TICKETS_PER_TECHNICIAN !== ''
+      ? rawEnv.MAX_OPEN_TICKETS_PER_TECHNICIAN
+      : '3';
+  const MAX_OPEN_TICKETS_PER_TECHNICIAN = Number(rawMaxOpenPerTech);
+  if (!Number.isInteger(MAX_OPEN_TICKETS_PER_TECHNICIAN) || MAX_OPEN_TICKETS_PER_TECHNICIAN < 1) {
+    errors.push('MAX_OPEN_TICKETS_PER_TECHNICIAN must be a positive integer');
+  }
+
   if (errors.length > 0) {
     throw new Error(`Environment configuration validation failed:\n- ${errors.join('\n- ')}`);
   }
@@ -104,6 +114,7 @@ function loadEnv(rawEnv = process.env) {
     TRUST_PROXY,
     SESSION_SECRET,
     AUTH_RATE_LIMIT_MAX,
+    MAX_OPEN_TICKETS_PER_TECHNICIAN,
     IS_PRODUCTION: NODE_ENV === 'production',
     IS_TEST: NODE_ENV === 'test',
   };

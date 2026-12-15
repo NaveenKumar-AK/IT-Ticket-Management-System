@@ -53,6 +53,7 @@ src/app.js (Helmet CSP, CORS, JSON limit, Request-ID logger, express-session + M
 | `PORT` | No | `3000` | HTTP server listening port (`1–65535`) |
 | `MONGO_URI` | Yes (non-test) | — | MongoDB connection string (`mongodb://...` or `mongodb+srv://...`) |
 | `AGEING_THRESHOLD_DAYS` | No | `3` | Default overdue threshold `N` in days |
+| `MAX_OPEN_TICKETS_PER_TECHNICIAN` | No | `3` | Maximum open assigned tickets (`New`/`In Progress`/`Reopened`) a technician can hold when receiving a transfer |
 | `TIMEZONE` | No | `Asia/Kolkata` | IANA timezone for monthly closed-ticket boundaries |
 | `CORS_ORIGIN` | No | `""` | Blank = same-origin default; comma-separated origins to allow |
 | `SESSION_SECRET` | Yes (`production`) | Dev fallback | Signing secret (`>= 32` chars required in `production`) for HTTP-only session cookies |
@@ -127,9 +128,9 @@ All `/api/tickets*` and `/api/dashboard` endpoints require an authenticated serv
    - Response (`201`): `{ "ticket": { "ticketNumber": "IT-0001", "status": "New", "priority": null, "assignee": "Alex Rivera", ... } }`
 2. **`GET /api/tickets`** (Core) — Filter (`status`, `assignee` incl. `"unassigned"`), partial search (`q`), sort (`default`, `newest`, `oldest`), paginate (`200`)
    - Response (`200`): `{ "items": [...], "page": 1, "limit": 20, "total": 25, "totalPages": 2 }`
-3. **`GET /api/tickets/:id`** (Core) — Full ticket detail with `comments`, `history`, and age fields (`200`)
-4. **`PATCH /api/tickets/:id/transfer`** (Core, CR-01) — Transfer open ticket to another technician (`200`)
-   - Request: `{ "toTechnician": "Priya Nair", "note": "Requires software profile rebuild." }`
+3. **`GET /api/tickets/:id`** (Core) — Full ticket detail with `comments`, `history`, age fields, and live `technicianWorkload` availability for technicians (`200`)
+4. **`PATCH /api/tickets/:id/transfer`** (Core, CR-01) — Transfer open ticket to an available technician below `MAX_OPEN_TICKETS_PER_TECHNICIAN` (`200`, or `409` if workload limit reached / Resolved / conflict)
+   - Request: `{ "toTechnician": "Priya Nair", "note": "Requires software profile rebuild." }` (also accepts `{ "newAssignee": "...", "reason": "..." }` alias)
 5. **`PATCH /api/tickets/:id/status`** (Core) — Server-enforced status transitions (`200`)
    - Request: `{ "status": "Resolved", "resolutionNote": "Replaced failing adapter and verified link." }`
 6. **`PATCH /api/tickets/:id/priority`** (Core) — Technician/manager priority assignment (`200`)

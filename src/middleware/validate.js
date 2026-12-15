@@ -70,22 +70,63 @@ const createTicketSchema = z.object({
     .default('Medium'),
 });
 
-const transferTicketSchema = z.object({
-  toTechnician: z.enum(TECHNICIAN_NAMES, {
-    error: `Target technician must be one of: ${TECHNICIAN_NAMES.join(', ')}`,
-  }),
-  note: z
-    .string({ error: 'Transfer note is required' })
-    .trim()
-    .min(
-      TRANSFER_NOTE.MIN,
-      `Transfer note must be at least ${TRANSFER_NOTE.MIN} characters`
-    )
-    .max(
-      TRANSFER_NOTE.MAX,
-      `Transfer note cannot exceed ${TRANSFER_NOTE.MAX} characters`
-    ),
-});
+const transferTicketSchema = z
+  .object({
+    toTechnician: z
+      .enum(TECHNICIAN_NAMES, {
+        error: `Target technician must be one of: ${TECHNICIAN_NAMES.join(', ')}`,
+      })
+      .optional(),
+    newAssignee: z
+      .enum(TECHNICIAN_NAMES, {
+        error: `Target technician must be one of: ${TECHNICIAN_NAMES.join(', ')}`,
+      })
+      .optional(),
+    note: z
+      .string({ error: 'Transfer note is required' })
+      .trim()
+      .min(
+        TRANSFER_NOTE.MIN,
+        `Transfer note must be at least ${TRANSFER_NOTE.MIN} characters`
+      )
+      .max(
+        TRANSFER_NOTE.MAX,
+        `Transfer note cannot exceed ${TRANSFER_NOTE.MAX} characters`
+      )
+      .optional(),
+    reason: z
+      .string({ error: 'Transfer reason is required' })
+      .trim()
+      .min(
+        TRANSFER_NOTE.MIN,
+        `Transfer reason must be at least ${TRANSFER_NOTE.MIN} characters`
+      )
+      .max(
+        TRANSFER_NOTE.MAX,
+        `Transfer reason cannot exceed ${TRANSFER_NOTE.MAX} characters`
+      )
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.toTechnician && !data.newAssignee) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['toTechnician'],
+        message: `Target technician must be one of: ${TECHNICIAN_NAMES.join(', ')}`,
+      });
+    }
+    if (!data.note && !data.reason) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['note'],
+        message: `Transfer note must be at least ${TRANSFER_NOTE.MIN} characters`,
+      });
+    }
+  })
+  .transform((data) => ({
+    toTechnician: data.toTechnician || data.newAssignee,
+    note: data.note || data.reason,
+  }));
 
 const changeStatusSchema = z.object({
   status: z.enum(STATUS_LIST, {

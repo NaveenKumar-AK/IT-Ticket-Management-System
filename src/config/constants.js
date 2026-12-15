@@ -121,6 +121,10 @@ const TRANSFER_NOTE = Object.freeze({
   MAX: 500,
 });
 
+const WORKLOAD_LIMITS = Object.freeze({
+  MAX_OPEN_TICKETS_PER_TECHNICIAN: 3,
+});
+
 const FIELD_LIMITS = Object.freeze({
   TITLE_MAX: 100,
   DESCRIPTION_MAX: 2000,
@@ -211,6 +215,7 @@ module.exports = {
   SORT_OPTIONS,
   SORT_OPTION_LIST,
   TRANSFER_NOTE,
+  WORKLOAD_LIMITS,
   FIELD_LIMITS,
   PASSWORD_POLICY,
   USER_STATUSES,

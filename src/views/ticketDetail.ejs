@@ -137,7 +137,7 @@
         <div class="inspector-header">
           <h3 class="section-heading">Assignment</h3>
           <button type="button" id="openTransferModalBtn" class="btn btn-primary btn-sm is-hidden">
-            Transfer
+            Transfer Work
           </button>
         </div>
 
@@ -215,10 +215,21 @@
     </div>
 
     <p class="modal-subtitle">
-      Currently assigned to <strong id="transferCurrentAssignee">-</strong>. Select another technician and explain the handoff.
+      Currently assigned to <strong id="transferCurrentAssignee">-</strong>. Check technician availability and explain the handoff.
     </p>
 
     <div id="transferModalError" class="alert-banner alert-error is-hidden" role="alert"></div>
+
+    <div id="transferAvailabilitySection" class="transfer-availability-section">
+      <div class="label-row">
+        <span class="form-label">Technician Availability</span>
+        <span class="char-counter" id="transferWorkloadLimitLabel">Max 3 open tickets</span>
+      </div>
+      <div id="transferAvailabilityList" class="availability-list" aria-live="polite"></div>
+      <p id="transferNoCapacityNotice" class="alert-banner alert-warning is-hidden" role="status">
+        All other technicians have reached the active workload limit and cannot accept new transfers right now.
+      </p>
+    </div>
 
     <form id="transferTicketForm" class="ticket-form" novalidate>
       <div class="form-group">

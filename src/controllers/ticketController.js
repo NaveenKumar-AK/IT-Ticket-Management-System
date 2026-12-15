@@ -1,6 +1,6 @@
 const ticketService = require('../services/ticketService');
 const asyncHandler = require('../utils/asyncHandler');
-const { HTTP_STATUS } = require('../config/constants');
+const { ROLES, HTTP_STATUS } = require('../config/constants');
 
 /**
  * Handles GET /api/tickets — returns filtered, sorted, paginated tickets.
@@ -15,7 +15,11 @@ const list = asyncHandler(async (req, res) => {
  */
 const getById = asyncHandler(async (req, res) => {
   const ticket = await ticketService.getTicketById(req.params.id, req.user);
-  res.status(HTTP_STATUS.OK).json({ ticket });
+  const payload = { ticket };
+  if (req.user && req.user.role === ROLES.TECHNICIAN) {
+    payload.technicianWorkload = await ticketService.getTechnicianWorkloadSummary();
+  }
+  res.status(HTTP_STATUS.OK).json(payload);
 });
 
 /**
@@ -31,7 +35,8 @@ const create = asyncHandler(async (req, res) => {
  */
 const transfer = asyncHandler(async (req, res) => {
   const ticket = await ticketService.transferTicket(req.params.id, req.body, req.user);
-  res.status(HTTP_STATUS.OK).json({ ticket });
+  const technicianWorkload = await ticketService.getTechnicianWorkloadSummary();
+  res.status(HTTP_STATUS.OK).json({ ticket, technicianWorkload });
 });
 
 /**

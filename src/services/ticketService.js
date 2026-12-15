@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Ticket = require('../models/Ticket');
+const env = require('../config/env');
 const { pickTechnician } = require('./roundRobin');
 const {
   assertTransitionAllowed,
@@ -9,12 +10,14 @@ const { enrichTicketWithAge } = require('../utils/age');
 const { escapeRegex } = require('../utils/sanitize');
 const {
   STATUSES,
+  OPEN_STATUSES,
   ROLES,
   HISTORY_TYPES,
   ASSIGNMENT_METHODS,
   TECHNICIANS,
   TECHNICIAN_NAMES,
   PRIORITY_LEVELS,
+  TRANSFER_NOTE,
   UNASSIGNED_FILTER,
   PAGE_SIZE,
   SORT_OPTIONS,
@@ -26,6 +29,7 @@ const {
 const AppError = require('../utils/AppError');
 
 let creationQueue = Promise.resolve();
+let transferQueue = Promise.resolve();
 
 /**
  * Serializes in-process ticket creations so concurrent bursts read deterministic
@@ -38,6 +42,58 @@ function enqueueCreation(task) {
   const next = creationQueue.then(task, task);
   creationQueue = next.catch(() => {});
   return next;
+}
+
+/**
+ * Serializes work-transfer checks and updates so concurrent requests cannot race
+ * past a receiving technician's configured open-ticket workload limit.
+ * @template T
+ * @param {() => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+function enqueueTransfer(task) {
+  const next = transferQueue.then(task, task);
+  transferQueue = next.catch(() => {});
+  return next;
+}
+
+/**
+ * Computes active open-ticket workload and availability for each configured technician.
+ * Open statuses: New, In Progress, Reopened (Resolved tickets excluded).
+ * @param {number} [maxOpenTickets=env.MAX_OPEN_TICKETS_PER_TECHNICIAN]
+ * @returns {Promise<Array<{ name: string, roleTitle: string, isManager: boolean, openCount: number, maxOpenTickets: number, available: boolean }>>}
+ */
+async function getTechnicianWorkloadSummary(
+  maxOpenTickets = env.MAX_OPEN_TICKETS_PER_TECHNICIAN
+) {
+  const counts = await Ticket.aggregate([
+    {
+      $match: {
+        status: { $in: OPEN_STATUSES },
+        assignee: { $in: TECHNICIAN_NAMES },
+      },
+    },
+    {
+      $group: {
+        _id: '$assignee',
+        openCount: { $sum: 1 },
+      },
+    },
+  ]);
+
+  const countMap = new Map(counts.map((row) => [row._id, row.openCount]));
+
+  return TECHNICIANS.map((tech) => {
+    const openCount = countMap.get(tech.name) || 0;
+    return {
+      name: tech.name,
+      roleTitle: tech.roleTitle,
+      isManager: Boolean(tech.isManager),
+      openCount,
+      maxOpenTickets,
+      available: openCount < maxOpenTickets,
+    };
+  });
 }
 
 /**
@@ -409,17 +465,22 @@ async function createTicket(input, actor) {
 }
 
 /**
- * Transfers an open ticket from its current assignee to another seeded technician
- * with a mandatory transfer note. Enforces role, ownership/manager override,
- * open-status precondition, and atomic compare-and-swap update.
+ * Transfers an open ticket from its current assignee to another configured technician
+ * with a mandatory reason/note. Enforces role, ownership/manager override,
+ * open-status precondition, receiving technician workload limit, and serialized concurrency protection.
  * @param {string} ticketId - MongoDB ObjectId of the ticket.
  * @param {object} input - Validated transfer payload.
- * @param {string} input.toTechnician - Target seeded technician name.
- * @param {string} input.note - Mandatory transfer explanation (10-500 chars).
+ * @param {string} [input.toTechnician] - Target configured technician name.
+ * @param {string} [input.newAssignee] - Alias for target technician name.
+ * @param {string} [input.note] - Mandatory transfer explanation.
+ * @param {string} [input.reason] - Alias for transfer explanation.
  * @param {{ name: string, role: string, isManager: boolean }} actor - Authenticated technician.
  * @returns {Promise<object>} Updated ticket JSON.
  */
-async function transferTicket(ticketId, { toTechnician, note }, actor) {
+async function transferTicket(ticketId, { toTechnician, newAssignee, note, reason }, actor) {
+  const targetTechnician = toTechnician || newAssignee;
+  const transferReason = typeof (note || reason) === 'string' ? (note || reason).trim() : '';
+
   if (!actor || actor.role !== ROLES.TECHNICIAN) {
     throw new AppError(
       HTTP_STATUS.FORBIDDEN,
@@ -436,7 +497,7 @@ async function transferTicket(ticketId, { toTechnician, note }, actor) {
     );
   }
 
-  if (!TECHNICIAN_NAMES.includes(toTechnician)) {
+  if (!TECHNICIAN_NAMES.includes(targetTechnician)) {
     throw new AppError(
       HTTP_STATUS.BAD_REQUEST,
       ERROR_CODES.VALIDATION_ERROR,
@@ -445,70 +506,18 @@ async function transferTicket(ticketId, { toTechnician, note }, actor) {
     );
   }
 
-  const existing = await Ticket.findById(ticketId);
-  if (!existing) {
+  if (transferReason.length < TRANSFER_NOTE.MIN || transferReason.length > TRANSFER_NOTE.MAX) {
     throw new AppError(
-      HTTP_STATUS.NOT_FOUND,
-      ERROR_CODES.NOT_FOUND,
-      'Ticket not found'
+      HTTP_STATUS.BAD_REQUEST,
+      ERROR_CODES.VALIDATION_ERROR,
+      `Transfer note must be between ${TRANSFER_NOTE.MIN} and ${TRANSFER_NOTE.MAX} characters`,
+      [{ field: 'note', message: `Transfer note must be at least ${TRANSFER_NOTE.MIN} characters` }]
     );
   }
 
-  if (existing.status === STATUSES.RESOLVED) {
-    throw new AppError(
-      HTTP_STATUS.CONFLICT,
-      ERROR_CODES.CONFLICT,
-      'Cannot transfer a Resolved ticket; reopen the ticket first'
-    );
-  }
-
-  const isCurrentAssignee = existing.assignee === actor.name;
-  if (!isCurrentAssignee && !actor.isManager) {
-    throw new AppError(
-      HTTP_STATUS.FORBIDDEN,
-      ERROR_CODES.FORBIDDEN,
-      `Only the current assignee (${existing.assignee || 'none'}) or the IT manager can transfer this ticket`
-    );
-  }
-
-  if (existing.assignee === toTechnician) {
-    throw new AppError(
-      HTTP_STATUS.CONFLICT,
-      ERROR_CODES.CONFLICT,
-      `Ticket is already assigned to ${toTechnician}`
-    );
-  }
-
-  const now = new Date();
-  const updated = await Ticket.findOneAndUpdate(
-    {
-      _id: existing._id,
-      assignee: existing.assignee,
-      status: { $ne: STATUSES.RESOLVED },
-    },
-    {
-      $set: { assignee: toTechnician },
-      $push: {
-        history: {
-          type: HISTORY_TYPES.TRANSFERRED,
-          by: actor.name,
-          at: now,
-          from: existing.assignee,
-          to: toTechnician,
-          method: null,
-          reason: note,
-        },
-      },
-    },
-    {
-      new: true,
-      runValidators: true,
-    }
-  );
-
-  if (!updated) {
-    const latestDoc = await Ticket.findById(existing._id);
-    if (!latestDoc) {
+  return enqueueTransfer(async () => {
+    const existing = await Ticket.findById(ticketId);
+    if (!existing) {
       throw new AppError(
         HTTP_STATUS.NOT_FOUND,
         ERROR_CODES.NOT_FOUND,
@@ -516,15 +525,99 @@ async function transferTicket(ticketId, { toTechnician, note }, actor) {
       );
     }
 
-    throw new AppError(
-      HTTP_STATUS.CONFLICT,
-      ERROR_CODES.CONFLICT,
-      'Ticket was updated concurrently before this transfer completed',
-      { ticket: enrichTicketReadModel(latestDoc.toJSON()) }
-    );
-  }
+    if (existing.status === STATUSES.RESOLVED) {
+      throw new AppError(
+        HTTP_STATUS.CONFLICT,
+        ERROR_CODES.CONFLICT,
+        'Cannot transfer a Resolved ticket; reopen the ticket first'
+      );
+    }
 
-  return enrichTicketReadModel(updated.toJSON());
+    const isCurrentAssignee = existing.assignee === actor.name;
+    if (!isCurrentAssignee && !actor.isManager) {
+      throw new AppError(
+        HTTP_STATUS.FORBIDDEN,
+        ERROR_CODES.FORBIDDEN,
+        `Only the current assignee (${existing.assignee || 'none'}) or the IT manager can transfer this ticket`
+      );
+    }
+
+    if (existing.assignee === targetTechnician) {
+      throw new AppError(
+        HTTP_STATUS.CONFLICT,
+        ERROR_CODES.CONFLICT,
+        `Ticket is already assigned to ${targetTechnician}`
+      );
+    }
+
+    const maxOpenTickets = env.MAX_OPEN_TICKETS_PER_TECHNICIAN;
+    const targetOpenCount = await Ticket.countDocuments({
+      assignee: targetTechnician,
+      status: { $in: OPEN_STATUSES },
+    });
+
+    if (targetOpenCount >= maxOpenTickets) {
+      const technicianWorkload = await getTechnicianWorkloadSummary(maxOpenTickets);
+      throw new AppError(
+        HTTP_STATUS.CONFLICT,
+        ERROR_CODES.CONFLICT,
+        `${targetTechnician} is currently unavailable (${targetOpenCount}/${maxOpenTickets} open tickets; maximum workload reached)`,
+        {
+          technician: targetTechnician,
+          openCount: targetOpenCount,
+          maxOpenTickets,
+          technicianWorkload,
+        }
+      );
+    }
+
+    const now = new Date();
+    const updated = await Ticket.findOneAndUpdate(
+      {
+        _id: existing._id,
+        assignee: existing.assignee,
+        status: { $ne: STATUSES.RESOLVED },
+      },
+      {
+        $set: { assignee: targetTechnician },
+        $push: {
+          history: {
+            type: HISTORY_TYPES.TRANSFERRED,
+            by: actor.name,
+            at: now,
+            from: existing.assignee,
+            to: targetTechnician,
+            method: null,
+            reason: transferReason,
+          },
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
+
+    if (!updated) {
+      const latestDoc = await Ticket.findById(existing._id);
+      if (!latestDoc) {
+        throw new AppError(
+          HTTP_STATUS.NOT_FOUND,
+          ERROR_CODES.NOT_FOUND,
+          'Ticket not found'
+        );
+      }
+
+      throw new AppError(
+        HTTP_STATUS.CONFLICT,
+        ERROR_CODES.CONFLICT,
+        'Ticket was updated concurrently before this transfer completed',
+        { ticket: enrichTicketReadModel(latestDoc.toJSON()) }
+      );
+    }
+
+    return enrichTicketReadModel(updated.toJSON());
+  });
 }
 
 /**
@@ -912,6 +1005,7 @@ module.exports = {
   buildAccessScopeFilter,
   canActorAccessTicket,
   buildTicketMatchFilter,
+  getTechnicianWorkloadSummary,
   listTickets,
   getTicketById,
   createTicket,
