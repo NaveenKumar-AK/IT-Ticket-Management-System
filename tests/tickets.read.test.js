@@ -61,6 +61,17 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
           claimedUrgency: 'Critical',
           createdAt: new Date(now - 12 * day),
           updatedAt: new Date(now - 1 * day),
+          history: [
+            { type: HISTORY_TYPES.CREATED, by: 'Alice Verma', at: new Date(now - 12 * day), to: STATUSES.NEW },
+            {
+              type: HISTORY_TYPES.TRANSFERRED,
+              by: TECHNICIAN_NAMES[1],
+              at: new Date(now - 11 * day),
+              from: TECHNICIAN_NAMES[1],
+              to: TECHNICIAN_NAMES[0],
+              reason: 'Routing VPN build issue to Alex Rivera.',
+            },
+          ],
         },
         {
           sequence: 2,
@@ -129,17 +140,19 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
     );
   }
 
-  it('renders /tickets EJS page cleanly', async () => {
+  it('renders /tickets EJS page cleanly with My tickets toggle and legacy Unassigned filter', async () => {
     const res = await request(app).get('/tickets');
     expect(res.status).toBe(HTTP_STATUS.OK);
     expect(res.headers['content-type']).toMatch(/text\/html/);
     expect(res.text).toContain('ticketsTableBody');
+    expect(res.text).toContain('techScopeTabs');
+    expect(res.text).toContain('My tickets');
     expect(res.text).toContain('filterAssignee');
-    expect(res.text).toContain('unassigned');
+    expect(res.text).toContain('Unassigned (Legacy)');
     expect(res.text).toContain('/js/tickets.js');
   });
 
-  it('sorts open tickets oldest-first then resolved by most recent and computes age fields', async () => {
+  it('sorts open tickets oldest-first then resolved by most recent and computes age and transfer flags', async () => {
     await seedReadFixtures();
 
     const res = await request(app).get('/api/tickets').set(employeeHeaders);
@@ -156,8 +169,11 @@ describe('Module 5 — Ticket List & Detail Read APIs + /tickets UI', () => {
 
     const [first, second, third, fourth] = res.body.items;
     expect(first.isOverdue).toBe(true);
+    expect(first.isTransferred).toBe(true);
+    expect(first.transferCount).toBe(1);
     expect(first.ageLabel).toMatch(/raised 12 days ago/);
     expect(second.isOverdue).toBe(true);
+    expect(second.isTransferred).toBe(false);
     expect(third.isOverdue).toBe(false);
     expect(fourth.isOverdue).toBe(false);
     expect(fourth.ageLabel).toBe('resolved in 7 days');

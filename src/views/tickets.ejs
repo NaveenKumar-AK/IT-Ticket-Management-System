@@ -9,6 +9,10 @@
     </p>
   </div>
   <div class="queue-header-actions">
+    <div id="techScopeTabs" class="scope-tabs is-hidden" role="group" aria-label="Technician queue view">
+      <button type="button" id="scopeMyTicketsBtn" class="scope-tab is-active">My tickets</button>
+      <button type="button" id="scopeAllTicketsBtn" class="scope-tab">All tickets</button>
+    </div>
     <a href="/raise" class="btn btn-primary">+ Raise Ticket</a>
   </div>
 </section>
@@ -43,7 +47,7 @@
         <% technicians.forEach(function(tech) { %>
           <option value="<%= tech.name %>"><%= tech.name %></option>
         <% }); %>
-        <option value="<%= unassignedFilter %>">Unassigned</option>
+        <option value="<%= unassignedFilter %>">Unassigned (Legacy)</option>
       </select>
     </div>
 

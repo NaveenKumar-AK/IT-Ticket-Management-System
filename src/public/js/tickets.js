@@ -8,6 +8,10 @@
   const sortSelect = document.getElementById('filterSort');
   const clearFiltersBtn = document.getElementById('clearFiltersBtn');
 
+  const techScopeTabs = document.getElementById('techScopeTabs');
+  const scopeMyTicketsBtn = document.getElementById('scopeMyTicketsBtn');
+  const scopeAllTicketsBtn = document.getElementById('scopeAllTicketsBtn');
+
   const loadingState = document.getElementById('ticketsLoadingState');
   const errorState = document.getElementById('ticketsErrorState');
   const errorMessageEl = document.getElementById('ticketsErrorMessage');
@@ -38,27 +42,77 @@
     sort: 'default',
     page: 1,
     limit: DEFAULT_LIMIT,
+    explicitAll: false,
   };
+
+  function getActiveIdentity() {
+    if (typeof window.getIdentity === 'function') {
+      return window.getIdentity();
+    }
+    return { role: 'employee', name: 'Jordan Lee', isManager: false };
+  }
+
+  function isTechnicianIdentity(identity = getActiveIdentity()) {
+    return Boolean(identity && identity.role === 'technician' && identity.name);
+  }
 
   function hydrateFromUrl() {
     const params = new URLSearchParams(window.location.search);
+    const identity = getActiveIdentity();
+    const isTech = isTechnicianIdentity(identity);
+
     state.status = params.get('status') || '';
-    state.assignee = params.get('assignee') || '';
     state.q = params.get('q') || '';
     state.sort = params.get('sort') || 'default';
+    state.explicitAll = params.get('scope') === 'all';
+
+    if (params.has('assignee')) {
+      state.assignee = params.get('assignee') || '';
+      if (!state.assignee) {
+        state.explicitAll = true;
+      }
+    } else if (isTech && !state.explicitAll) {
+      // Default technician view is "My tickets"
+      state.assignee = identity.name;
+    } else {
+      state.assignee = '';
+    }
+
     const parsedPage = Number(params.get('page') || '1');
     state.page = Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
 
+    syncFilterInputs();
+  }
+
+  function syncFilterInputs() {
     if (searchInput) searchInput.value = state.q;
     if (statusSelect) statusSelect.value = state.status;
     if (assigneeSelect) assigneeSelect.value = state.assignee;
     if (sortSelect) sortSelect.value = state.sort;
+    syncScopeTabs();
+  }
+
+  function syncScopeTabs() {
+    const identity = getActiveIdentity();
+    const isTech = isTechnicianIdentity(identity);
+    if (techScopeTabs) {
+      techScopeTabs.classList.toggle('is-hidden', !isTech);
+    }
+    if (isTech && scopeMyTicketsBtn && scopeAllTicketsBtn) {
+      const isMyTickets = state.assignee === identity.name;
+      const isAllTickets = !state.assignee;
+      scopeMyTicketsBtn.classList.toggle('is-active', isMyTickets);
+      scopeAllTicketsBtn.classList.toggle('is-active', isAllTickets);
+    }
   }
 
   function syncUrlFromState() {
     const params = new URLSearchParams();
     if (state.status) params.set('status', state.status);
     if (state.assignee) params.set('assignee', state.assignee);
+    if (!state.assignee && state.explicitAll && isTechnicianIdentity()) {
+      params.set('scope', 'all');
+    }
     if (state.q) params.set('q', state.q);
     if (state.sort && state.sort !== 'default') params.set('sort', state.sort);
     if (state.page > 1) params.set('page', String(state.page));
@@ -69,11 +123,16 @@
   }
 
   function hasActiveFilters() {
-    return Boolean(state.status || state.assignee || state.q || (state.sort && state.sort !== 'default'));
+    const identity = getActiveIdentity();
+    const isTech = isTechnicianIdentity(identity);
+    const hasCustomAssignee = isTech
+      ? Boolean(state.assignee && state.assignee !== identity.name)
+      : Boolean(state.assignee);
+    return Boolean(state.status || hasCustomAssignee || state.q || (state.sort && state.sort !== 'default'));
   }
 
   function updateClearButtons() {
-    const active = Boolean(state.status || state.assignee || state.q);
+    const active = hasActiveFilters();
     if (clearFiltersBtn) {
       clearFiltersBtn.classList.toggle('is-hidden', !active);
     }
@@ -111,6 +170,13 @@
     if (className) el.className = className;
     if (textContent !== undefined) el.textContent = textContent;
     return el;
+  }
+
+  function hasTransferEntry(ticket) {
+    if (typeof ticket.isTransferred === 'boolean') {
+      return ticket.isTransferred;
+    }
+    return Array.isArray(ticket.history) && ticket.history.some((entry) => entry.type === 'transferred');
   }
 
   function renderRows(items) {
@@ -167,13 +233,20 @@
       tdUrgPri.appendChild(stack);
       tr.appendChild(tdUrgPri);
 
-      // Assignee
+      // Assignee + Transferred badge
       const tdAssignee = createEl('td', 'col-assignee');
+      const assigneeStack = createEl('div', 'assignee-stack');
       if (ticket.assignee) {
-        tdAssignee.appendChild(createEl('span', 'assignee-chip', ticket.assignee));
+        assigneeStack.appendChild(createEl('span', 'assignee-chip', ticket.assignee));
       } else {
-        tdAssignee.appendChild(createEl('span', 'assignee-unassigned', 'Unassigned'));
+        assigneeStack.appendChild(createEl('span', 'assignee-unassigned', 'Unassigned'));
       }
+      if (hasTransferEntry(ticket)) {
+        const badge = createEl('span', 'transferred-badge', 'Transferred');
+        badge.title = 'Ticket has been transferred between technicians';
+        assigneeStack.appendChild(badge);
+      }
+      tdAssignee.appendChild(assigneeStack);
       tr.appendChild(tdAssignee);
 
       // Age + Overdue badge
@@ -210,19 +283,35 @@
       nextPageBtn.disabled = data.page >= data.totalPages;
     }
     if (summaryText) {
-      summaryText.textContent = `${data.total} matching ticket${data.total === 1 ? '' : 's'} · Open oldest-first, then resolved by most recent.`;
+      const identity = getActiveIdentity();
+      const scopeLabel =
+        isTechnicianIdentity(identity) && state.assignee === identity.name
+          ? `My tickets (${identity.name})`
+          : state.assignee === 'unassigned'
+            ? 'Legacy unassigned queue'
+            : 'All tickets';
+      summaryText.textContent = `${scopeLabel} · ${data.total} ticket${data.total === 1 ? '' : 's'} · Open oldest-first, then resolved by most recent.`;
     }
   }
 
   function renderEmptyState() {
     const filtered = hasActiveFilters();
+    const identity = getActiveIdentity();
+    const isMyTicketsEmpty = !filtered && isTechnicianIdentity(identity) && state.assignee === identity.name;
+
     if (emptyTitleEl) {
-      emptyTitleEl.textContent = filtered ? 'No matching tickets found' : 'No tickets logged yet';
+      emptyTitleEl.textContent = filtered
+        ? 'No matching tickets found'
+        : isMyTicketsEmpty
+          ? 'Your assigned queue is clear'
+          : 'No tickets logged yet';
     }
     if (emptyDescEl) {
       emptyDescEl.textContent = filtered
         ? 'No tickets match your current search or filter criteria. Try broadening or clearing your filters.'
-        : 'Centralise employee hardware, software, network, and access requests by raising the first ticket.';
+        : isMyTicketsEmpty
+          ? `No tickets are currently assigned to ${identity.name}. You can switch to "All tickets" or raise a new ticket.`
+          : 'Centralise employee hardware, software, network, and access requests by raising the first ticket.';
     }
     if (emptyRaiseBtn) {
       emptyRaiseBtn.classList.toggle('is-hidden', filtered);
@@ -235,6 +324,7 @@
 
   async function fetchTickets() {
     const requestId = ++activeRequestId;
+    syncScopeTabs();
     syncUrlFromState();
     updateClearButtons();
     showOnlyState('loading');
@@ -261,7 +351,7 @@
           return;
         }
         if (summaryText) {
-          summaryText.textContent = `0 matching tickets`;
+          summaryText.textContent = '0 matching tickets';
         }
         renderEmptyState();
         return;
@@ -280,16 +370,37 @@
   }
 
   function clearAllFilters() {
+    const identity = getActiveIdentity();
     state.status = '';
-    state.assignee = '';
     state.q = '';
     state.sort = 'default';
     state.page = 1;
-    if (searchInput) searchInput.value = '';
-    if (statusSelect) statusSelect.value = '';
-    if (assigneeSelect) assigneeSelect.value = '';
-    if (sortSelect) sortSelect.value = 'default';
+    state.explicitAll = false;
+    state.assignee = isTechnicianIdentity(identity) ? identity.name : '';
+    syncFilterInputs();
     fetchTickets();
+  }
+
+  if (scopeMyTicketsBtn) {
+    scopeMyTicketsBtn.addEventListener('click', () => {
+      const identity = getActiveIdentity();
+      if (!isTechnicianIdentity(identity)) return;
+      state.assignee = identity.name;
+      state.explicitAll = false;
+      state.page = 1;
+      syncFilterInputs();
+      fetchTickets();
+    });
+  }
+
+  if (scopeAllTicketsBtn) {
+    scopeAllTicketsBtn.addEventListener('click', () => {
+      state.assignee = '';
+      state.explicitAll = true;
+      state.page = 1;
+      syncFilterInputs();
+      fetchTickets();
+    });
   }
 
   if (searchInput) {
@@ -314,7 +425,9 @@
   if (assigneeSelect) {
     assigneeSelect.addEventListener('change', () => {
       state.assignee = assigneeSelect.value;
+      state.explicitAll = !state.assignee && isTechnicianIdentity();
       state.page = 1;
+      syncScopeTabs();
       fetchTickets();
     });
   }
@@ -353,7 +466,19 @@
     });
   }
 
-  window.addEventListener('identity:change', fetchTickets);
+  window.addEventListener('identity:change', (event) => {
+    const nextIdentity = (event && event.detail) || getActiveIdentity();
+    if (isTechnicianIdentity(nextIdentity)) {
+      state.assignee = nextIdentity.name;
+      state.explicitAll = false;
+    } else {
+      state.assignee = '';
+      state.explicitAll = false;
+    }
+    state.page = 1;
+    syncFilterInputs();
+    fetchTickets();
+  });
 
   hydrateFromUrl();
   fetchTickets();

@@ -35,6 +35,25 @@ function enqueueCreation(task) {
 }
 
 /**
+ * Enriches a plain ticket object with computed age fields and transfer metadata.
+ * @param {object} ticket - Plain ticket object or Mongoose JSON.
+ * @param {Date} [now=new Date()] - Reference clock.
+ * @returns {object}
+ */
+function enrichTicketReadModel(ticket, now = new Date()) {
+  const enriched = enrichTicketWithAge(ticket, { now });
+  const history = Array.isArray(enriched.history) ? enriched.history : [];
+  const transferCount = history.filter(
+    (entry) => entry && entry.type === HISTORY_TYPES.TRANSFERRED
+  ).length;
+
+  return {
+    ...enriched,
+    isTransferred: transferCount > 0,
+    transferCount,
+  };
+}
+/**
  * Builds a combined MongoDB match filter where all provided criteria combine with AND.
  * Uses a safe escaped case-insensitive regex for partial title / requesterName search.
  * @param {object} filters
@@ -146,12 +165,12 @@ async function listTickets({
 
   const now = new Date();
   const items = rawItems.map((doc) =>
-    enrichTicketWithAge(
+    enrichTicketReadModel(
       {
         ...doc,
         id: String(doc._id),
       },
-      { now }
+      now
     )
   );
 
@@ -190,7 +209,7 @@ async function getTicketById(ticketId) {
     );
   }
 
-  return enrichTicketWithAge(doc.toJSON());
+  return enrichTicketReadModel(doc.toJSON());
 }
 
 /**
@@ -254,7 +273,7 @@ async function createTicket(input, actor) {
     })
   );
 
-  return enrichTicketWithAge(created.toJSON());
+  return enrichTicketReadModel(created.toJSON());
 }
 
 /**
@@ -369,11 +388,11 @@ async function transferTicket(ticketId, { toTechnician, note }, actor) {
       HTTP_STATUS.CONFLICT,
       ERROR_CODES.CONFLICT,
       'Ticket was updated concurrently before this transfer completed',
-      { ticket: enrichTicketWithAge(latestDoc.toJSON()) }
+      { ticket: enrichTicketReadModel(latestDoc.toJSON()) }
     );
   }
 
-  return enrichTicketWithAge(updated.toJSON());
+  return enrichTicketReadModel(updated.toJSON());
 }
 
 module.exports = {
