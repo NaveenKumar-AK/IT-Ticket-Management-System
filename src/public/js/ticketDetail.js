@@ -209,7 +209,17 @@
       btn.className = 'btn btn-primary btn-sm';
       btn.textContent = 'Start Progress';
       btn.disabled = statusRequestInFlight;
-      btn.addEventListener('click', () => submitStatusChange('In Progress'));
+      btn.addEventListener('click', async () => {
+        const confirmed =
+          typeof window.showConfirmDialog === 'function'
+            ? await window.showConfirmDialog({
+                title: 'Start Ticket Progress',
+                message: `Move ${currentTicket.ticketNumber} from New to In Progress?`,
+                confirmLabel: 'Start Progress',
+              })
+            : true;
+        if (confirmed) submitStatusChange('In Progress');
+      });
       statusActionBar.appendChild(btn);
       return;
     }
@@ -240,7 +250,17 @@
       btn.className = 'btn btn-primary btn-sm';
       btn.textContent = 'Resume Progress';
       btn.disabled = statusRequestInFlight;
-      btn.addEventListener('click', () => submitStatusChange('In Progress'));
+      btn.addEventListener('click', async () => {
+        const confirmed =
+          typeof window.showConfirmDialog === 'function'
+            ? await window.showConfirmDialog({
+                title: 'Resume Ticket Progress',
+                message: `Move ${currentTicket.ticketNumber} from Reopened back to In Progress?`,
+                confirmLabel: 'Resume Progress',
+              })
+            : true;
+        if (confirmed) submitStatusChange('In Progress');
+      });
       statusActionBar.appendChild(btn);
     }
   }

@@ -10,6 +10,7 @@
   const dashboardNav = document.getElementById('nav-dashboard');
   const mobileMenuBtn = document.getElementById('mobileMenuBtn');
   const sidebar = document.getElementById('sidebar');
+  const sidebarBackdrop = document.getElementById('sidebarBackdrop');
   const toastContainer = document.getElementById('toastContainer');
 
   function loadIdentity() {
@@ -122,12 +123,77 @@
     syncUI(false);
   }
 
+  function setSidebarOpen(isOpen) {
+    if (!sidebar || !mobileMenuBtn) return;
+    sidebar.classList.toggle('is-open', isOpen);
+    mobileMenuBtn.setAttribute('aria-expanded', String(isOpen));
+    if (sidebarBackdrop) {
+      sidebarBackdrop.classList.toggle('is-hidden', !isOpen);
+    }
+  }
+
   if (mobileMenuBtn && sidebar) {
     mobileMenuBtn.addEventListener('click', () => {
-      const isOpen = sidebar.classList.toggle('is-open');
-      mobileMenuBtn.setAttribute('aria-expanded', String(isOpen));
+      setSidebarOpen(!sidebar.classList.contains('is-open'));
     });
   }
+  if (sidebarBackdrop) {
+    sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
+  }
+
+  window.showConfirmDialog = function showConfirmDialog({
+    title = 'Confirm Action',
+    message = 'Are you sure you want to continue?',
+    confirmLabel = 'Confirm',
+  } = {}) {
+    const modal = document.getElementById('confirmDialogModal');
+    const titleEl = document.getElementById('confirmDialogTitle');
+    const msgEl = document.getElementById('confirmDialogMessage');
+    const acceptBtn = document.getElementById('confirmDialogAcceptBtn');
+    const cancelBtn = document.getElementById('confirmDialogCancelBtn');
+    const closeBtn = document.getElementById('confirmDialogCloseBtn');
+
+    if (!modal || !acceptBtn || !cancelBtn) {
+      return Promise.resolve(true);
+    }
+
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    acceptBtn.textContent = confirmLabel;
+    modal.classList.remove('is-hidden');
+    acceptBtn.focus();
+
+    return new Promise((resolve) => {
+      function cleanup(result) {
+        modal.classList.add('is-hidden');
+        acceptBtn.removeEventListener('click', onAccept);
+        cancelBtn.removeEventListener('click', onCancel);
+        if (closeBtn) closeBtn.removeEventListener('click', onCancel);
+        modal.removeEventListener('click', onBackdrop);
+        document.removeEventListener('keydown', onEscape);
+        resolve(result);
+      }
+
+      function onAccept() {
+        cleanup(true);
+      }
+      function onCancel() {
+        cleanup(false);
+      }
+      function onBackdrop(event) {
+        if (event.target === modal) cleanup(false);
+      }
+      function onEscape(event) {
+        if (event.key === 'Escape') cleanup(false);
+      }
+
+      acceptBtn.addEventListener('click', onAccept);
+      cancelBtn.addEventListener('click', onCancel);
+      if (closeBtn) closeBtn.addEventListener('click', onCancel);
+      modal.addEventListener('click', onBackdrop);
+      document.addEventListener('keydown', onEscape);
+    });
+  };
 
   window.getIdentity = function getIdentity() {
     return window.helpdeskIdentity || loadIdentity();

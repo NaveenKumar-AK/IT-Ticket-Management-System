@@ -9,6 +9,28 @@
       </div>
     </div>
 
+    <div
+      id="confirmDialogModal"
+      class="modal-backdrop is-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirmDialogTitle"
+    >
+      <div class="modal-card confirm-modal-card">
+        <div class="modal-header">
+          <h3 id="confirmDialogTitle" class="modal-title">Confirm Action</h3>
+          <button type="button" id="confirmDialogCloseBtn" class="modal-close" aria-label="Close confirmation dialog">
+            &times;
+          </button>
+        </div>
+        <p id="confirmDialogMessage" class="modal-subtitle"></p>
+        <div class="form-actions">
+          <button type="button" id="confirmDialogCancelBtn" class="btn btn-secondary">Cancel</button>
+          <button type="button" id="confirmDialogAcceptBtn" class="btn btn-primary">Confirm</button>
+        </div>
+      </div>
+    </div>
+
     <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
     <script src="/js/app.js"></script>
     <script src="/js/api.js"></script>

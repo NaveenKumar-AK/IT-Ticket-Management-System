@@ -7,6 +7,8 @@
     <link rel="stylesheet" href="/css/styles.css" />
   </head>
   <body>
+    <a href="#mainContent" class="skip-link">Skip to main content</a>
+    <div id="sidebarBackdrop" class="sidebar-backdrop is-hidden" aria-hidden="true"></div>
     <div class="app-shell">
       <aside class="sidebar" id="sidebar" aria-label="Main navigation">
         <div class="sidebar-brand">
@@ -18,15 +20,28 @@
         </div>
 
         <nav class="sidebar-nav">
-          <a href="/tickets" class="nav-link <%= activeNav === 'tickets' ? 'is-active' : '' %>">
+          <a
+            href="/tickets"
+            class="nav-link <%= activeNav === 'tickets' ? 'is-active' : '' %>"
+            <%= activeNav === 'tickets' ? 'aria-current="page"' : '' %>
+          >
             <span class="nav-dot" aria-hidden="true"></span>
             <span>Ticket Queue</span>
           </a>
-          <a href="/raise" class="nav-link <%= activeNav === 'raise' ? 'is-active' : '' %>">
+          <a
+            href="/raise"
+            class="nav-link <%= activeNav === 'raise' ? 'is-active' : '' %>"
+            <%= activeNav === 'raise' ? 'aria-current="page"' : '' %>
+          >
             <span class="nav-dot" aria-hidden="true"></span>
             <span>Raise Ticket</span>
           </a>
-          <a href="/dashboard" class="nav-link <%= activeNav === 'dashboard' ? 'is-active' : '' %>" id="nav-dashboard">
+          <a
+            href="/dashboard"
+            class="nav-link <%= activeNav === 'dashboard' ? 'is-active' : '' %>"
+            id="nav-dashboard"
+            <%= activeNav === 'dashboard' ? 'aria-current="page"' : '' %>
+          >
             <span class="nav-dot" aria-hidden="true"></span>
             <span>Manager Dashboard</span>
           </a>
@@ -96,4 +111,4 @@
           </div>
         </header>
 
-        <main class="page-content">
+        <main id="mainContent" class="page-content" tabindex="-1">

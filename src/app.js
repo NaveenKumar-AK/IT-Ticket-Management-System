@@ -23,6 +23,7 @@ const {
   TECHNICIANS,
 } = require('./config/constants');
 const apiRoutes = require('./routes');
+const requestIdMiddleware = require('./middleware/requestId');
 const {
   buildErrorResponse,
   notFoundHandler,
@@ -30,6 +31,8 @@ const {
 } = require('./middleware/errorHandler');
 
 const app = express();
+
+app.use(requestIdMiddleware);
 
 // Security headers (configured for self-hosted CSS/JS assets)
 app.use(

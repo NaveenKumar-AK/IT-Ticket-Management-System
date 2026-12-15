@@ -113,7 +113,17 @@ function errorHandler(err, req, res, _next) {
   }
 
   if (!env.IS_TEST) {
-    console.error('[Error]', err);
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        requestId: req.requestId || null,
+        method: req.method,
+        path: req.originalUrl,
+        message: err.message,
+        stack: env.IS_PRODUCTION ? undefined : err.stack,
+        timestamp: new Date().toISOString(),
+      })
+    );
   }
 
   const isProd = process.env.NODE_ENV === 'production' || env.IS_PRODUCTION;
