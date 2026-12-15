@@ -145,6 +145,7 @@ app.get('/tickets/:id', (req, res) => {
     statuses: STATUSES,
     priorityLevels: PRIORITY_LEVELS,
     transferNote: TRANSFER_NOTE,
+    fieldLimits: FIELD_LIMITS,
   });
 });
 

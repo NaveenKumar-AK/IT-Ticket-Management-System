@@ -75,7 +75,8 @@ describe('Module 3 / CR-01 — Role & Identity Layer', () => {
 
       expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.RAISE)).toBe(true);
       expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.TRANSFER)).toBe(false);
-      expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.CHANGE_STATUS)).toBe(false);
+      expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.SET_PRIORITY)).toBe(false);
+      expect(hasPermission({ role: ROLES.EMPLOYEE, isManager: false }, ACTIONS.CHANGE_STATUS)).toBe(true);
       expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: false }, ACTIONS.TRANSFER)).toBe(true);
       expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: false }, ACTIONS.DASHBOARD)).toBe(false);
       expect(hasPermission({ role: ROLES.TECHNICIAN, isManager: true }, ACTIONS.DASHBOARD)).toBe(true);

@@ -84,6 +84,28 @@ const transferTicketSchema = z.object({
     ),
 });
 
+const changeStatusSchema = z.object({
+  status: z.enum(STATUS_LIST, {
+    error: `Status must be one of: ${STATUS_LIST.join(', ')}`,
+  }),
+  resolutionNote: z
+    .string({ error: 'Resolution note must be a string' })
+    .trim()
+    .max(
+      FIELD_LIMITS.NOTES_MAX,
+      `Resolution note cannot exceed ${FIELD_LIMITS.NOTES_MAX} characters`
+    )
+    .optional(),
+  reason: z
+    .string({ error: 'Reason must be a string' })
+    .trim()
+    .max(
+      FIELD_LIMITS.NOTES_MAX,
+      `Reason cannot exceed ${FIELD_LIMITS.NOTES_MAX} characters`
+    )
+    .optional(),
+});
+
 const ALLOWED_ASSIGNEE_FILTERS = [...TECHNICIAN_NAMES, UNASSIGNED_FILTER];
 
 const listTicketsQuerySchema = z.object({
@@ -165,5 +187,6 @@ module.exports = {
   validate,
   createTicketSchema,
   transferTicketSchema,
+  changeStatusSchema,
   listTicketsQuerySchema,
 };

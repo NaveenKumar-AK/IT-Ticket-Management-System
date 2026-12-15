@@ -1,6 +1,10 @@
 const mongoose = require('mongoose');
 const Ticket = require('../models/Ticket');
 const { pickTechnician } = require('./roundRobin');
+const {
+  assertTransitionAllowed,
+  evaluateStatusPermission,
+} = require('./statusMachine');
 const { enrichTicketWithAge } = require('../utils/age');
 const { escapeRegex } = require('../utils/sanitize');
 const {
@@ -13,6 +17,7 @@ const {
   UNASSIGNED_FILTER,
   PAGE_SIZE,
   SORT_OPTIONS,
+  FIELD_LIMITS,
   DEFAULT_REQUESTER_NAME,
   HTTP_STATUS,
   ERROR_CODES,
@@ -395,10 +400,190 @@ async function transferTicket(ticketId, { toTechnician, note }, actor) {
   return enrichTicketReadModel(updated.toJSON());
 }
 
+/**
+ * Transitions a ticket status along the server-enforced state machine.
+ * Enforces role permissions (assignee/manager for advancing/resolving; employees
+ * may only reopen), unassigned check for In Progress, conditional resolutionNote/reason,
+ * and optimistic concurrency on the current status.
+ * @param {string} ticketId - MongoDB ObjectId of the ticket.
+ * @param {object} input - Validated status transition payload.
+ * @param {string} input.status - Target status from STATUSES.
+ * @param {string} [input.resolutionNote] - Required (>= 10 chars) when transitioning to Resolved.
+ * @param {string} [input.reason] - Required when transitioning to Reopened.
+ * @param {{ name: string, role: string, isManager: boolean }} actor - Authenticated user.
+ * @returns {Promise<object>} Updated ticket JSON.
+ */
+async function changeTicketStatus(ticketId, { status, resolutionNote, reason }, actor) {
+  if (!mongoose.isValidObjectId(ticketId)) {
+    throw new AppError(
+      HTTP_STATUS.BAD_REQUEST,
+      ERROR_CODES.BAD_REQUEST,
+      'Invalid ticket ID format'
+    );
+  }
+
+  const existing = await Ticket.findById(ticketId);
+  if (!existing) {
+    throw new AppError(
+      HTTP_STATUS.NOT_FOUND,
+      ERROR_CODES.NOT_FOUND,
+      'Ticket not found'
+    );
+  }
+
+  const permission = evaluateStatusPermission(existing, status, actor);
+  if (!permission.allowed) {
+    throw new AppError(
+      HTTP_STATUS.FORBIDDEN,
+      ERROR_CODES.FORBIDDEN,
+      permission.reason
+    );
+  }
+
+  assertTransitionAllowed(existing.status, status);
+
+  if (status === STATUSES.IN_PROGRESS && !existing.assignee) {
+    throw new AppError(
+      HTTP_STATUS.CONFLICT,
+      ERROR_CODES.CONFLICT,
+      'Cannot move an unassigned ticket to In Progress; assign a technician first'
+    );
+  }
+
+  const now = new Date();
+  const trimmedResolutionNote =
+    typeof resolutionNote === 'string' ? resolutionNote.trim() : '';
+  const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+
+  const filter = {
+    _id: existing._id,
+    status: existing.status,
+  };
+
+  if (status === STATUSES.IN_PROGRESS) {
+    filter.assignee = { $ne: null };
+  }
+
+  let updateDoc;
+
+  if (status === STATUSES.RESOLVED) {
+    if (trimmedResolutionNote.length < FIELD_LIMITS.NOTES_MIN) {
+      throw new AppError(
+        HTTP_STATUS.BAD_REQUEST,
+        ERROR_CODES.VALIDATION_ERROR,
+        `Resolution note must be at least ${FIELD_LIMITS.NOTES_MIN} characters`,
+        [
+          {
+            field: 'resolutionNote',
+            message: `Resolution note must be at least ${FIELD_LIMITS.NOTES_MIN} characters`,
+          },
+        ]
+      );
+    }
+
+    updateDoc = {
+      $set: {
+        status: STATUSES.RESOLVED,
+        resolutionNote: trimmedResolutionNote,
+        resolvedAt: now,
+      },
+      $push: {
+        history: {
+          type: HISTORY_TYPES.STATUS_CHANGED,
+          by: actor.name,
+          at: now,
+          from: existing.status,
+          to: STATUSES.RESOLVED,
+          method: null,
+          reason: trimmedResolutionNote,
+        },
+      },
+    };
+  } else if (status === STATUSES.REOPENED) {
+    if (!trimmedReason) {
+      throw new AppError(
+        HTTP_STATUS.BAD_REQUEST,
+        ERROR_CODES.VALIDATION_ERROR,
+        'A reason is required when reopening a resolved ticket',
+        [{ field: 'reason', message: 'Reopen reason is required' }]
+      );
+    }
+
+    const commentText = `Reopened: ${trimmedReason}`.slice(0, FIELD_LIMITS.COMMENT_MAX);
+
+    updateDoc = {
+      $set: {
+        status: STATUSES.REOPENED,
+        resolutionNote: '',
+        resolvedAt: null,
+      },
+      $inc: { reopenCount: 1 },
+      $push: {
+        history: {
+          type: HISTORY_TYPES.STATUS_CHANGED,
+          by: actor.name,
+          at: now,
+          from: existing.status,
+          to: STATUSES.REOPENED,
+          method: null,
+          reason: trimmedReason,
+        },
+        comments: {
+          author: actor.name,
+          role: actor.role,
+          text: commentText,
+          createdAt: now,
+        },
+      },
+    };
+  } else {
+    updateDoc = {
+      $set: { status: STATUSES.IN_PROGRESS },
+      $push: {
+        history: {
+          type: HISTORY_TYPES.STATUS_CHANGED,
+          by: actor.name,
+          at: now,
+          from: existing.status,
+          to: STATUSES.IN_PROGRESS,
+          method: null,
+          reason: trimmedReason || null,
+        },
+      },
+    };
+  }
+
+  const updated = await Ticket.findOneAndUpdate(filter, updateDoc, {
+    new: true,
+    runValidators: true,
+  });
+
+  if (!updated) {
+    const latestDoc = await Ticket.findById(existing._id);
+    if (!latestDoc) {
+      throw new AppError(
+        HTTP_STATUS.NOT_FOUND,
+        ERROR_CODES.NOT_FOUND,
+        'Ticket not found'
+      );
+    }
+
+    throw new AppError(
+      HTTP_STATUS.CONFLICT,
+      ERROR_CODES.CONFLICT,
+      'Ticket status was modified concurrently; please review the latest state and retry',
+      { ticket: enrichTicketReadModel(latestDoc.toJSON()) }
+    );
+  }
+
+  return enrichTicketReadModel(updated.toJSON());
+}
+
 module.exports = {
   buildTicketMatchFilter,
   listTickets,
   getTicketById,
   createTicket,
   transferTicket,
+  changeTicketStatus,
 };

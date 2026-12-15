@@ -11,6 +11,8 @@
   }
   const NOTE_MIN = Number(root.dataset.noteMin || 10);
   const NOTE_MAX = Number(root.dataset.noteMax || 500);
+  const NOTES_MIN = Number(root.dataset.notesMin || 10);
+  const NOTES_MAX = Number(root.dataset.notesMax || 1000);
 
   const loadingState = document.getElementById('detailLoadingState');
   const errorState = document.getElementById('detailErrorState');
@@ -24,6 +26,7 @@
   const overdueBadgeEl = document.getElementById('detailOverdueBadge');
   const titleEl = document.getElementById('detailTitle');
   const subtitleEl = document.getElementById('detailSubtitle');
+  const statusActionBar = document.getElementById('statusActionBar');
   const descriptionEl = document.getElementById('detailDescription');
   const resolutionBoxEl = document.getElementById('detailResolutionBox');
   const resolutionNoteEl = document.getElementById('detailResolutionNote');
@@ -39,6 +42,7 @@
   const reopenCountEl = document.getElementById('detailReopenCount');
   const createdAtEl = document.getElementById('detailCreatedAt');
 
+  // Transfer modal elements
   const openTransferBtn = document.getElementById('openTransferModalBtn');
   const transferModal = document.getElementById('transferModal');
   const closeTransferBtn = document.getElementById('closeTransferModalBtn');
@@ -55,7 +59,34 @@
   const transferSpinner = document.getElementById('transferSpinner');
   const transferSubmitLabel = document.getElementById('transferSubmitLabel');
 
+  // Resolve modal elements
+  const resolveModal = document.getElementById('resolveModal');
+  const closeResolveBtn = document.getElementById('closeResolveModalBtn');
+  const cancelResolveBtn = document.getElementById('cancelResolveBtn');
+  const resolveForm = document.getElementById('resolveTicketForm');
+  const resolveNoteInput = document.getElementById('resolveNoteInput');
+  const resolveNoteCounterEl = document.getElementById('resolveNoteCounter');
+  const resolveNoteErrorEl = document.getElementById('resolveNoteError');
+  const resolveModalErrorEl = document.getElementById('resolveModalError');
+  const submitResolveBtn = document.getElementById('submitResolveBtn');
+  const resolveSpinner = document.getElementById('resolveSpinner');
+  const resolveSubmitLabel = document.getElementById('resolveSubmitLabel');
+
+  // Reopen modal elements
+  const reopenModal = document.getElementById('reopenModal');
+  const closeReopenBtn = document.getElementById('closeReopenModalBtn');
+  const cancelReopenBtn = document.getElementById('cancelReopenBtn');
+  const reopenForm = document.getElementById('reopenTicketForm');
+  const reopenReasonInput = document.getElementById('reopenReasonInput');
+  const reopenReasonCounterEl = document.getElementById('reopenReasonCounter');
+  const reopenReasonErrorEl = document.getElementById('reopenReasonError');
+  const reopenModalErrorEl = document.getElementById('reopenModalError');
+  const submitReopenBtn = document.getElementById('submitReopenBtn');
+  const reopenSpinner = document.getElementById('reopenSpinner');
+  const reopenSubmitLabel = document.getElementById('reopenSubmitLabel');
+
   let currentTicket = null;
+  let statusRequestInFlight = false;
 
   function getActiveIdentity() {
     if (typeof window.getIdentity === 'function') {
@@ -107,17 +138,69 @@
     return date.toLocaleString();
   }
 
-  function canTransfer(ticket, identity) {
-    if (!ticket || !identity) return false;
-    if (identity.role !== 'technician') return false;
-    if (ticket.status === 'Resolved') return false;
+  function isAssigneeOrManager(ticket, identity) {
+    if (!ticket || !identity || identity.role !== 'technician') return false;
     return ticket.assignee === identity.name || Boolean(identity.isManager);
+  }
+
+  function canTransfer(ticket, identity) {
+    if (!ticket || ticket.status === 'Resolved') return false;
+    return isAssigneeOrManager(ticket, identity);
   }
 
   function updateTransferButtonVisibility() {
     if (!openTransferBtn || !currentTicket) return;
-    const allowed = canTransfer(currentTicket, getActiveIdentity());
-    openTransferBtn.classList.toggle('is-hidden', !allowed);
+    openTransferBtn.classList.toggle('is-hidden', !canTransfer(currentTicket, getActiveIdentity()));
+  }
+
+  function renderStatusActionButtons() {
+    if (!statusActionBar || !currentTicket) return;
+    statusActionBar.textContent = '';
+
+    const identity = getActiveIdentity();
+    const canTechManage = isAssigneeOrManager(currentTicket, identity);
+    const hasAssignee = Boolean(currentTicket.assignee);
+
+    if (currentTicket.status === 'New' && canTechManage && hasAssignee) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = 'Start Progress';
+      btn.disabled = statusRequestInFlight;
+      btn.addEventListener('click', () => submitStatusChange('In Progress'));
+      statusActionBar.appendChild(btn);
+      return;
+    }
+
+    if (currentTicket.status === 'In Progress' && canTechManage) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-success btn-sm';
+      btn.textContent = 'Mark Resolved';
+      btn.addEventListener('click', openResolveModal);
+      statusActionBar.appendChild(btn);
+      return;
+    }
+
+    if (currentTicket.status === 'Resolved' && identity && identity.name) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-warning btn-sm';
+      btn.textContent = 'Reopen Ticket';
+      btn.addEventListener('click', openReopenModal);
+      statusActionBar.appendChild(btn);
+      return;
+    }
+
+    if (currentTicket.status === 'Reopened' && canTechManage && hasAssignee) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = 'Resume Progress';
+      btn.disabled = statusRequestInFlight;
+      btn.addEventListener('click', () => submitStatusChange('In Progress'));
+      statusActionBar.appendChild(btn);
+    }
   }
 
   function renderComments(comments = []) {
@@ -257,9 +340,10 @@
 
     titleEl.textContent = ticket.title;
     subtitleEl.textContent = `Requested by ${ticket.requesterName || 'Anonymous'} · ${ticket.ageLabel || ''}`;
-    descriptionEl.textContent = ticket.description && ticket.description.trim()
-      ? ticket.description
-      : 'No additional description provided.';
+    descriptionEl.textContent =
+      ticket.description && ticket.description.trim()
+        ? ticket.description
+        : 'No additional description provided.';
 
     if (ticket.resolutionNote && ticket.resolutionNote.trim()) {
       resolutionNoteEl.textContent = ticket.resolutionNote;
@@ -292,16 +376,46 @@
     renderComments(ticket.comments || []);
     renderAuditTimeline(ticket.history || []);
     updateTransferButtonVisibility();
+    renderStatusActionButtons();
   }
 
-  function updateNoteCounter() {
+  async function submitStatusChange(targetStatus, extraPayload = {}) {
+    statusRequestInFlight = true;
+    renderStatusActionButtons();
+
+    try {
+      const data = await window.api.patch(
+        `/api/tickets/${encodeURIComponent(ticketId)}/status`,
+        { status: targetStatus, ...extraPayload }
+      );
+      renderTicket(data.ticket);
+      if (typeof window.showToast === 'function') {
+        window.showToast(
+          `${data.ticket.ticketNumber} moved to ${data.ticket.status}`,
+          'success'
+        );
+      }
+      return { ok: true, ticket: data.ticket };
+    } catch (err) {
+      if (err.status === 409 && err.details && err.details.ticket) {
+        renderTicket(err.details.ticket);
+      }
+      return { ok: false, error: err };
+    } finally {
+      statusRequestInFlight = false;
+      renderStatusActionButtons();
+    }
+  }
+
+  // --- Transfer modal helpers ---
+  function updateTransferCounter() {
     if (!transferNoteInput || !transferNoteCounterEl) return;
-    const len = transferNoteInput.value.trim().length;
+    const trimmedLen = transferNoteInput.value.trim().length;
     transferNoteCounterEl.textContent = `${transferNoteInput.value.length} / ${NOTE_MAX} (min ${NOTE_MIN})`;
-    transferNoteCounterEl.classList.toggle('is-near-limit', len > 0 && len < NOTE_MIN);
+    transferNoteCounterEl.classList.toggle('is-near-limit', trimmedLen > 0 && trimmedLen < NOTE_MIN);
   }
 
-  function clearModalErrors() {
+  function clearTransferErrors() {
     if (transferToErrorEl) transferToErrorEl.textContent = '';
     if (transferNoteErrorEl) transferNoteErrorEl.textContent = '';
     if (transferToSelect) transferToSelect.classList.remove('is-invalid');
@@ -314,11 +428,9 @@
 
   function openTransferModal() {
     if (!currentTicket || !transferModal) return;
-    clearModalErrors();
-
+    clearTransferErrors();
     transferCurrentAssigneeEl.textContent = currentTicket.assignee || 'Unassigned';
 
-    // Populate dropdown with ONLY the other technicians
     transferToSelect.textContent = '';
     const defaultOpt = document.createElement('option');
     defaultOpt.value = '';
@@ -335,8 +447,7 @@
       });
 
     transferNoteInput.value = '';
-    updateNoteCounter();
-
+    updateTransferCounter();
     transferModal.classList.remove('is-hidden');
     transferToSelect.focus();
   }
@@ -344,9 +455,6 @@
   function closeTransferModal() {
     if (!transferModal) return;
     transferModal.classList.add('is-hidden');
-    if (openTransferBtn && !openTransferBtn.classList.contains('is-hidden')) {
-      openTransferBtn.focus();
-    }
   }
 
   function setSubmittingTransfer(isSubmitting) {
@@ -354,6 +462,82 @@
     if (transferSpinner) transferSpinner.classList.toggle('is-hidden', !isSubmitting);
     if (transferSubmitLabel) {
       transferSubmitLabel.textContent = isSubmitting ? 'Transferring...' : 'Confirm Transfer';
+    }
+  }
+
+  // --- Resolve modal helpers ---
+  function updateResolveCounter() {
+    if (!resolveNoteInput || !resolveNoteCounterEl) return;
+    const trimmedLen = resolveNoteInput.value.trim().length;
+    resolveNoteCounterEl.textContent = `${resolveNoteInput.value.length} / ${NOTES_MAX} (min ${NOTES_MIN})`;
+    resolveNoteCounterEl.classList.toggle('is-near-limit', trimmedLen > 0 && trimmedLen < NOTES_MIN);
+  }
+
+  function clearResolveErrors() {
+    if (resolveNoteErrorEl) resolveNoteErrorEl.textContent = '';
+    if (resolveNoteInput) resolveNoteInput.classList.remove('is-invalid');
+    if (resolveModalErrorEl) {
+      resolveModalErrorEl.textContent = '';
+      resolveModalErrorEl.classList.add('is-hidden');
+    }
+  }
+
+  function openResolveModal() {
+    if (!resolveModal) return;
+    clearResolveErrors();
+    resolveNoteInput.value = '';
+    updateResolveCounter();
+    resolveModal.classList.remove('is-hidden');
+    resolveNoteInput.focus();
+  }
+
+  function closeResolveModal() {
+    if (!resolveModal) return;
+    resolveModal.classList.add('is-hidden');
+  }
+
+  function setSubmittingResolve(isSubmitting) {
+    if (submitResolveBtn) submitResolveBtn.disabled = isSubmitting;
+    if (resolveSpinner) resolveSpinner.classList.toggle('is-hidden', !isSubmitting);
+    if (resolveSubmitLabel) {
+      resolveSubmitLabel.textContent = isSubmitting ? 'Resolving...' : 'Resolve Ticket';
+    }
+  }
+
+  // --- Reopen modal helpers ---
+  function updateReopenCounter() {
+    if (!reopenReasonInput || !reopenReasonCounterEl) return;
+    reopenReasonCounterEl.textContent = `${reopenReasonInput.value.length} / ${NOTES_MAX}`;
+  }
+
+  function clearReopenErrors() {
+    if (reopenReasonErrorEl) reopenReasonErrorEl.textContent = '';
+    if (reopenReasonInput) reopenReasonInput.classList.remove('is-invalid');
+    if (reopenModalErrorEl) {
+      reopenModalErrorEl.textContent = '';
+      reopenModalErrorEl.classList.add('is-hidden');
+    }
+  }
+
+  function openReopenModal() {
+    if (!reopenModal) return;
+    clearReopenErrors();
+    reopenReasonInput.value = '';
+    updateReopenCounter();
+    reopenModal.classList.remove('is-hidden');
+    reopenReasonInput.focus();
+  }
+
+  function closeReopenModal() {
+    if (!reopenModal) return;
+    reopenModal.classList.add('is-hidden');
+  }
+
+  function setSubmittingReopen(isSubmitting) {
+    if (submitReopenBtn) submitReopenBtn.disabled = isSubmitting;
+    if (reopenSpinner) reopenSpinner.classList.toggle('is-hidden', !isSubmitting);
+    if (reopenSubmitLabel) {
+      reopenSubmitLabel.textContent = isSubmitting ? 'Reopening...' : 'Reopen Ticket';
     }
   }
 
@@ -373,69 +557,52 @@
     }
   }
 
-  if (openTransferBtn) {
-    openTransferBtn.addEventListener('click', openTransferModal);
-  }
-  if (closeTransferBtn) {
-    closeTransferBtn.addEventListener('click', closeTransferModal);
-  }
-  if (cancelTransferBtn) {
-    cancelTransferBtn.addEventListener('click', closeTransferModal);
-  }
-
+  // Event listeners: Transfer modal
+  if (openTransferBtn) openTransferBtn.addEventListener('click', openTransferModal);
+  if (closeTransferBtn) closeTransferBtn.addEventListener('click', closeTransferModal);
+  if (cancelTransferBtn) cancelTransferBtn.addEventListener('click', closeTransferModal);
   if (transferModal) {
-    transferModal.addEventListener('click', (event) => {
-      if (event.target === transferModal) {
-        closeTransferModal();
-      }
+    transferModal.addEventListener('click', (e) => {
+      if (e.target === transferModal) closeTransferModal();
     });
   }
-
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && transferModal && !transferModal.classList.contains('is-hidden')) {
-      closeTransferModal();
-    }
-  });
-
   if (transferNoteInput) {
     transferNoteInput.addEventListener('input', () => {
-      updateNoteCounter();
+      updateTransferCounter();
       if (transferNoteErrorEl) transferNoteErrorEl.textContent = '';
       transferNoteInput.classList.remove('is-invalid');
     });
   }
-
   if (transferToSelect) {
     transferToSelect.addEventListener('change', () => {
       if (transferToErrorEl) transferToErrorEl.textContent = '';
       transferToSelect.classList.remove('is-invalid');
     });
   }
-
   if (transferForm) {
     transferForm.addEventListener('submit', async (event) => {
       event.preventDefault();
-      clearModalErrors();
+      clearTransferErrors();
 
       const toTechnician = transferToSelect ? transferToSelect.value.trim() : '';
       const note = transferNoteInput ? transferNoteInput.value.trim() : '';
 
-      let hasClientError = false;
+      let invalid = false;
       if (!toTechnician) {
         transferToErrorEl.textContent = 'Please select another technician';
         transferToSelect.classList.add('is-invalid');
-        hasClientError = true;
+        invalid = true;
       }
       if (note.length < NOTE_MIN) {
         transferNoteErrorEl.textContent = `Transfer note must be at least ${NOTE_MIN} characters`;
         transferNoteInput.classList.add('is-invalid');
-        hasClientError = true;
+        invalid = true;
       } else if (note.length > NOTE_MAX) {
         transferNoteErrorEl.textContent = `Transfer note cannot exceed ${NOTE_MAX} characters`;
         transferNoteInput.classList.add('is-invalid');
-        hasClientError = true;
+        invalid = true;
       }
-      if (hasClientError) return;
+      if (invalid) return;
 
       setSubmittingTransfer(true);
       try {
@@ -467,7 +634,6 @@
           transferModalErrorEl.classList.remove('is-hidden');
         }
 
-        // On 409 concurrent-edit conflict with latest ticket snapshot, refresh page state
         if (err.status === 409 && err.details && err.details.ticket) {
           renderTicket(err.details.ticket);
         }
@@ -477,14 +643,113 @@
     });
   }
 
-  if (retryBtn) {
-    retryBtn.addEventListener('click', fetchTicket);
+  // Event listeners: Resolve modal
+  if (closeResolveBtn) closeResolveBtn.addEventListener('click', closeResolveModal);
+  if (cancelResolveBtn) cancelResolveBtn.addEventListener('click', closeResolveModal);
+  if (resolveModal) {
+    resolveModal.addEventListener('click', (e) => {
+      if (e.target === resolveModal) closeResolveModal();
+    });
   }
+  if (resolveNoteInput) {
+    resolveNoteInput.addEventListener('input', () => {
+      updateResolveCounter();
+      clearResolveErrors();
+    });
+  }
+  if (resolveForm) {
+    resolveForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      clearResolveErrors();
+
+      const resolutionNote = resolveNoteInput ? resolveNoteInput.value.trim() : '';
+      if (resolutionNote.length < NOTES_MIN) {
+        resolveNoteErrorEl.textContent = `Resolution note must be at least ${NOTES_MIN} characters`;
+        resolveNoteInput.classList.add('is-invalid');
+        return;
+      }
+
+      setSubmittingResolve(true);
+      const result = await submitStatusChange('Resolved', { resolutionNote });
+      setSubmittingResolve(false);
+
+      if (result.ok) {
+        closeResolveModal();
+      } else if (result.error) {
+        const err = result.error;
+        if (Array.isArray(err.details) && err.details.length > 0 && err.details[0].field === 'resolutionNote') {
+          resolveNoteErrorEl.textContent = err.details[0].message;
+          resolveNoteInput.classList.add('is-invalid');
+        } else if (resolveModalErrorEl) {
+          resolveModalErrorEl.textContent = err.message || 'Unable to resolve ticket.';
+          resolveModalErrorEl.classList.remove('is-hidden');
+        }
+      }
+    });
+  }
+
+  // Event listeners: Reopen modal
+  if (closeReopenBtn) closeReopenBtn.addEventListener('click', closeReopenModal);
+  if (cancelReopenBtn) cancelReopenBtn.addEventListener('click', closeReopenModal);
+  if (reopenModal) {
+    reopenModal.addEventListener('click', (e) => {
+      if (e.target === reopenModal) closeReopenModal();
+    });
+  }
+  if (reopenReasonInput) {
+    reopenReasonInput.addEventListener('input', () => {
+      updateReopenCounter();
+      clearReopenErrors();
+    });
+  }
+  if (reopenForm) {
+    reopenForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      clearReopenErrors();
+
+      const reason = reopenReasonInput ? reopenReasonInput.value.trim() : '';
+      if (!reason) {
+        reopenReasonErrorEl.textContent = 'Please provide a reason for reopening this ticket';
+        reopenReasonInput.classList.add('is-invalid');
+        return;
+      }
+
+      setSubmittingReopen(true);
+      const result = await submitStatusChange('Reopened', { reason });
+      setSubmittingReopen(false);
+
+      if (result.ok) {
+        closeReopenModal();
+      } else if (result.error) {
+        const err = result.error;
+        if (Array.isArray(err.details) && err.details.length > 0 && err.details[0].field === 'reason') {
+          reopenReasonErrorEl.textContent = err.details[0].message;
+          reopenReasonInput.classList.add('is-invalid');
+        } else if (reopenModalErrorEl) {
+          reopenModalErrorEl.textContent = err.message || 'Unable to reopen ticket.';
+          reopenModalErrorEl.classList.remove('is-hidden');
+        }
+      }
+    });
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (transferModal && !transferModal.classList.contains('is-hidden')) closeTransferModal();
+    if (resolveModal && !resolveModal.classList.contains('is-hidden')) closeResolveModal();
+    if (reopenModal && !reopenModal.classList.contains('is-hidden')) closeReopenModal();
+  });
+
+  if (retryBtn) retryBtn.addEventListener('click', fetchTicket);
 
   window.addEventListener('identity:change', () => {
     updateTransferButtonVisibility();
+    renderStatusActionButtons();
     if (transferModal && !transferModal.classList.contains('is-hidden') && !canTransfer(currentTicket, getActiveIdentity())) {
       closeTransferModal();
+    }
+    if (resolveModal && !resolveModal.classList.contains('is-hidden') && !isAssigneeOrManager(currentTicket, getActiveIdentity())) {
+      closeResolveModal();
     }
   });
 

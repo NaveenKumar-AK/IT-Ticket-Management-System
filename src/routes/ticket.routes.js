@@ -5,6 +5,7 @@ const {
   validate,
   createTicketSchema,
   transferTicketSchema,
+  changeStatusSchema,
   listTicketsQuerySchema,
 } = require('../middleware/validate');
 const { ACTIONS } = require('../config/permissions');
@@ -41,6 +42,14 @@ router.patch(
   authorize.forAction(ACTIONS.TRANSFER),
   validate(transferTicketSchema),
   ticketController.transfer
+);
+
+router.patch(
+  '/:id/status',
+  identityMiddleware,
+  authorize.forAction(ACTIONS.CHANGE_STATUS),
+  validate(changeStatusSchema),
+  ticketController.changeStatus
 );
 
 module.exports = router;

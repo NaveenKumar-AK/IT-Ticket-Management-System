@@ -34,9 +34,18 @@ const transfer = asyncHandler(async (req, res) => {
   res.status(HTTP_STATUS.OK).json({ ticket });
 });
 
+/**
+ * Handles PATCH /api/tickets/:id/status — enforces status transitions and conditional notes.
+ */
+const changeStatus = asyncHandler(async (req, res) => {
+  const ticket = await ticketService.changeTicketStatus(req.params.id, req.body, req.user);
+  res.status(HTTP_STATUS.OK).json({ ticket });
+});
+
 module.exports = {
   list,
   getById,
   create,
   transfer,
+  changeStatus,
 };

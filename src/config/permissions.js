@@ -36,9 +36,9 @@ const PERMISSIONS = Object.freeze({
     description: 'Transfer an open ticket to another technician with a required note (current assignee or manager)',
   }),
   [ACTIONS.CHANGE_STATUS]: Object.freeze({
-    roles: Object.freeze([ROLES.TECHNICIAN]),
+    roles: Object.freeze([ROLES.EMPLOYEE, ROLES.TECHNICIAN]),
     managerOnly: false,
-    description: 'Transition ticket status along allowed workflow',
+    description: 'Assignee/manager may advance or resolve tickets; employees may only reopen Resolved tickets',
   }),
   [ACTIONS.SET_PRIORITY]: Object.freeze({
     roles: Object.freeze([ROLES.TECHNICIAN]),

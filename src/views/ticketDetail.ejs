@@ -6,6 +6,8 @@
   data-technicians="<%= JSON.stringify(technicians.map((t) => t.name)) %>"
   data-note-min="<%= transferNote.MIN %>"
   data-note-max="<%= transferNote.MAX %>"
+  data-notes-min="<%= fieldLimits.NOTES_MIN %>"
+  data-notes-max="<%= fieldLimits.NOTES_MAX %>"
 >
   <div class="detail-breadcrumb">
     <a href="/tickets" class="back-link">&larr; Back to Ticket Queue</a>
@@ -49,8 +51,13 @@
           <span class="transferred-badge is-hidden" id="detailTransferredBadge">Transferred</span>
           <span class="overdue-badge is-hidden" id="detailOverdueBadge">Overdue</span>
         </div>
-        <h2 class="detail-title" id="detailTitle">-</h2>
-        <p class="detail-meta-line" id="detailSubtitle">-</p>
+        <div class="detail-title-row">
+          <div>
+            <h2 class="detail-title" id="detailTitle">-</h2>
+            <p class="detail-meta-line" id="detailSubtitle">-</p>
+          </div>
+          <div id="statusActionBar" class="status-action-bar" aria-label="Ticket workflow actions"></div>
+        </div>
 
         <div class="detail-section">
           <h3 class="detail-section-title">Description</h3>
@@ -191,6 +198,123 @@
         <button type="submit" id="submitTransferBtn" class="btn btn-primary">
           <span class="btn-spinner is-hidden" id="transferSpinner" aria-hidden="true"></span>
           <span id="transferSubmitLabel">Confirm Transfer</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Resolve Ticket Modal -->
+<div
+  id="resolveModal"
+  class="modal-backdrop is-hidden"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="resolveModalTitle"
+>
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <span class="eyebrow">Complete Work</span>
+        <h3 id="resolveModalTitle" class="modal-title">Mark Ticket as Resolved</h3>
+      </div>
+      <button type="button" id="closeResolveModalBtn" class="modal-close" aria-label="Close modal">
+        &times;
+      </button>
+    </div>
+
+    <p class="modal-subtitle">
+      Summarize the fix or root cause. A resolution note of at least <strong><%= fieldLimits.NOTES_MIN %> characters</strong> is required before resolving.
+    </p>
+
+    <div id="resolveModalError" class="alert-banner alert-error is-hidden" role="alert"></div>
+
+    <form id="resolveTicketForm" class="ticket-form" novalidate>
+      <div class="form-group">
+        <div class="label-row">
+          <label class="form-label" for="resolveNoteInput">
+            Resolution Note <span class="required-mark" aria-hidden="true">*</span>
+          </label>
+          <span class="char-counter" id="resolveNoteCounter">
+            0 / <%= fieldLimits.NOTES_MAX %> (min <%= fieldLimits.NOTES_MIN %>)
+          </span>
+        </div>
+        <textarea
+          id="resolveNoteInput"
+          name="resolutionNote"
+          class="form-control form-textarea"
+          rows="4"
+          minlength="<%= fieldLimits.NOTES_MIN %>"
+          maxlength="<%= fieldLimits.NOTES_MAX %>"
+          placeholder="Describe the steps taken and how the issue was verified resolved..."
+          required
+        ></textarea>
+        <p class="field-error" id="resolveNoteError" aria-live="polite"></p>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="cancelResolveBtn" class="btn btn-secondary">Cancel</button>
+        <button type="submit" id="submitResolveBtn" class="btn btn-primary">
+          <span class="btn-spinner is-hidden" id="resolveSpinner" aria-hidden="true"></span>
+          <span id="resolveSubmitLabel">Resolve Ticket</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Reopen Ticket Modal -->
+<div
+  id="reopenModal"
+  class="modal-backdrop is-hidden"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="reopenModalTitle"
+>
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <span class="eyebrow">Issue Persists</span>
+        <h3 id="reopenModalTitle" class="modal-title">Reopen Resolved Ticket</h3>
+      </div>
+      <button type="button" id="closeReopenModalBtn" class="modal-close" aria-label="Close modal">
+        &times;
+      </button>
+    </div>
+
+    <p class="modal-subtitle">
+      Explain why this ticket needs to be reopened. Your reason will be recorded in the audit log and posted as a comment.
+    </p>
+
+    <div id="reopenModalError" class="alert-banner alert-error is-hidden" role="alert"></div>
+
+    <form id="reopenTicketForm" class="ticket-form" novalidate>
+      <div class="form-group">
+        <div class="label-row">
+          <label class="form-label" for="reopenReasonInput">
+            Reopen Reason <span class="required-mark" aria-hidden="true">*</span>
+          </label>
+          <span class="char-counter" id="reopenReasonCounter">
+            0 / <%= fieldLimits.NOTES_MAX %>
+          </span>
+        </div>
+        <textarea
+          id="reopenReasonInput"
+          name="reason"
+          class="form-control form-textarea"
+          rows="4"
+          maxlength="<%= fieldLimits.NOTES_MAX %>"
+          placeholder="Describe what is still failing or has recurred..."
+          required
+        ></textarea>
+        <p class="field-error" id="reopenReasonError" aria-live="polite"></p>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="cancelReopenBtn" class="btn btn-secondary">Cancel</button>
+        <button type="submit" id="submitReopenBtn" class="btn btn-primary">
+          <span class="btn-spinner is-hidden" id="reopenSpinner" aria-hidden="true"></span>
+          <span id="reopenSubmitLabel">Reopen Ticket</span>
         </button>
       </div>
     </form>
