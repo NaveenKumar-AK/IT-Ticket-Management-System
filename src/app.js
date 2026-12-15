@@ -54,9 +54,8 @@ const {
 function createApp({ sessionStore, authRateLimitMax } = {}) {
   const app = express();
 
-  if (env.IS_PRODUCTION) {
-    app.set('trust proxy', 1);
-  }
+  // Trust reverse-proxy headers (Vercel -> Render -> Express) for secure cookies and rate limiting
+  app.set('trust proxy', env.TRUST_PROXY);
 
   app.use(requestIdMiddleware);
 
@@ -78,15 +77,42 @@ function createApp({ sessionStore, authRateLimitMax } = {}) {
     })
   );
 
-  // Same-origin CORS by default; optionally allow origins from CORS_ORIGIN
+  // Same-origin CORS by default; optionally allow origins from CORS_ORIGIN (supports exact origins and https://*.domain wildcards)
   const allowedOrigins = env.CORS_ORIGIN
-    ? env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean)
+    ? env.CORS_ORIGIN.split(',')
+        .map((origin) => origin.trim().replace(/\/+$/, ''))
+        .filter(Boolean)
     : [];
+
+  function isOriginAllowed(requestOrigin) {
+    if (!requestOrigin) return true;
+    const normalized = requestOrigin.replace(/\/+$/, '');
+    return allowedOrigins.some((pattern) => {
+      if (pattern === '*') return true;
+      if (pattern === normalized) return true;
+      const wildcardIdx = pattern.indexOf('*.');
+      if (wildcardIdx > 0) {
+        const prefix = pattern.slice(0, wildcardIdx);
+        const suffix = pattern.slice(wildcardIdx + 1);
+        return (
+          normalized.startsWith(prefix) &&
+          normalized.endsWith(suffix) &&
+          normalized.length > prefix.length + suffix.length
+        );
+      }
+      return false;
+    });
+  }
 
   app.use(
     cors({
-      origin: allowedOrigins.length > 0 ? allowedOrigins : false,
+      origin:
+        allowedOrigins.length > 0
+          ? (origin, callback) => callback(null, isOriginAllowed(origin))
+          : false,
       credentials: allowedOrigins.length > 0,
+      methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Accept', 'X-CSRF-Token'],
     })
   );
 
@@ -107,13 +133,16 @@ function createApp({ sessionStore, authRateLimitMax } = {}) {
   // Ops health check route (stateless; excluded from sessions & 8 domain endpoints)
   app.get('/health', (_req, res) => {
     const db = getDBState();
-    res.status(HTTP_STATUS.OK).json({
-      status: 'ok',
-      service: 'it-helpdesk-ticketing',
-      timestamp: new Date().toISOString(),
-      uptimeSeconds: Math.floor(process.uptime()),
-      db,
-    });
+    const isHealthy = env.IS_TEST || db.readyState === 1;
+    res
+      .status(isHealthy ? HTTP_STATUS.OK : HTTP_STATUS.SERVICE_UNAVAILABLE)
+      .json({
+        status: isHealthy ? 'ok' : 'degraded',
+        service: 'it-helpdesk-ticketing',
+        timestamp: new Date().toISOString(),
+        uptimeSeconds: Math.floor(process.uptime()),
+        db,
+      });
   });
 
   // Server-side session store (MongoStore in dev/prod; MemoryStore or explicit store in test)

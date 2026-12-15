@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: it-helpdesk-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_URI
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: TRUST_PROXY
+        value: "2"
+      - key: AGEING_THRESHOLD_DAYS
+        value: "3"
+      - key: TIMEZONE
+        value: Asia/Kolkata
+      - key: AUTH_RATE_LIMIT_MAX
+        value: "20"

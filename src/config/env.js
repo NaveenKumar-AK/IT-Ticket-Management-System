@@ -60,6 +60,20 @@ function loadEnv(rawEnv = process.env) {
 
   const CORS_ORIGIN = rawEnv.CORS_ORIGIN ? rawEnv.CORS_ORIGIN.trim() : '';
 
+  let TRUST_PROXY = NODE_ENV === 'production' ? 1 : false;
+  if (rawEnv.TRUST_PROXY !== undefined && rawEnv.TRUST_PROXY !== '') {
+    const rawTrustProxy = String(rawEnv.TRUST_PROXY).trim().toLowerCase();
+    if (rawTrustProxy === 'true') {
+      TRUST_PROXY = true;
+    } else if (rawTrustProxy === 'false') {
+      TRUST_PROXY = false;
+    } else if (/^\d+$/.test(rawTrustProxy)) {
+      TRUST_PROXY = Number(rawTrustProxy);
+    } else {
+      errors.push('TRUST_PROXY must be "true", "false", or a non-negative integer');
+    }
+  }
+
   const rawSessionSecret = rawEnv.SESSION_SECRET ? rawEnv.SESSION_SECRET.trim() : '';
   if (NODE_ENV === 'production' && rawSessionSecret.length < 32) {
     errors.push('SESSION_SECRET is required in production and must be at least 32 characters');
@@ -87,6 +101,7 @@ function loadEnv(rawEnv = process.env) {
     AGEING_THRESHOLD_DAYS,
     TIMEZONE,
     CORS_ORIGIN,
+    TRUST_PROXY,
     SESSION_SECRET,
     AUTH_RATE_LIMIT_MAX,
     IS_PRODUCTION: NODE_ENV === 'production',
